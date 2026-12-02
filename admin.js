@@ -137,22 +137,23 @@ if (migrateProductImagesButton) {
         if (productImageMigrationStatus) productImageMigrationStatus.textContent = "Starting image migration…";
         try {
             let remainingProducts = 1;
+            let after = 0;
+            let moved = 0;
+            let waiting = 0;
             while (remainingProducts > 0) {
                 const response = await adminRequest("/api/admin/migrate-images", {
                     method: "POST",
-                    body: JSON.stringify({ limit: 10 })
+                    body: JSON.stringify({ limit: 5, after: after })
                 });
                 if (!response) return;
                 const result = await response.json();
                 remainingProducts = Number(result.remainingProducts) || 0;
-                if (productImageMigrationStatus) {
-                    productImageMigrationStatus.textContent = "Moved " + Number(result.migratedImages || 0) + " photos in this batch. " + remainingProducts.toLocaleString() + " products remain.";
-                }
-                if (remainingProducts > 0 && Number(result.migratedProducts) === 0) {
-                    throw new Error("The migration made no progress. Check the API logs and Storage bucket configuration.");
-                }
+                after = Number(result.lastId) || 0;
+                moved += Number(result.migratedImages) || 0;
+                waiting += Number(result.leftForLater) || 0;
+                if (productImageMigrationStatus) productImageMigrationStatus.textContent = moved + " photos moved. " + remainingProducts.toLocaleString() + " products to go.";
             }
-            if (productImageMigrationStatus) productImageMigrationStatus.textContent = "All existing product photos are in Storage. Refresh the catalog to see the updated image URLs.";
+            if (productImageMigrationStatus) productImageMigrationStatus.textContent = moved + " photos moved." + (waiting ? " " + waiting + " can't be read right now and stay where they are. Try again later." : " All photos are in storage.");
             await loadAdminProducts();
         } catch (error) {
             if (productImageMigrationStatus) productImageMigrationStatus.textContent = error.message || "Image migration failed. Check the API logs.";

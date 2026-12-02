@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { AwsClient } from "aws4fetch";
 import cors from "cors";
 import crypto from "crypto";
 import express from "express";
@@ -413,7 +414,6 @@ const PRODUCT_IMAGE_BUCKET = "product-images";
 const INLINE_IMAGE_REFERENCE_PREFIX = "__rays_inline_image_";
 const isInlineImageReference = value => typeof value === "string" && value.startsWith(INLINE_IMAGE_REFERENCE_PREFIX) && value.endsWith("__");
 const isDataImage = value => typeof value === "string" && value.startsWith("data:");
-const hasInlineProductImages = "COALESCE(image, '') LIKE 'data:%' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END) AS image_value(value) WHERE image_value.value LIKE 'data:%')";
 
 // The catalogue gives embedded photos out as links (/api/products/:id/images/:n).
 // When a save sends such a link back it means "keep that photo", so it is turned
@@ -428,6 +428,55 @@ const keepStoredPhotos = (sentImages, storedImages, productId) => sentImages
   })
   .filter(value => value && !isProductImageLink(value));
 
+// ---------- Where photos are kept ----------
+// Cloudflare R2 when its settings are filled in, otherwise Supabase Storage.
+// R2 does not charge for photos sent to customers.
+const trimSlash = value => String(value || "").trim().replace(/\/+$/, "");
+const supabaseStorage = () => {
+  const url = trimSlash(process.env.SUPABASE_URL);
+  return url ? `${url}/storage/v1/object/public/` : "";
+};
+const r2 = (() => {
+  const { R2_ACCESS_KEY_ID: accessKeyId, R2_SECRET_ACCESS_KEY: secretAccessKey } = process.env;
+  const endpoint = trimSlash(process.env.R2_ENDPOINT); // https://<account>.r2.cloudflarestorage.com
+  const publicUrl = trimSlash(process.env.R2_PUBLIC_URL); // https://pub-....r2.dev or the shop's own address
+  const bucket = String(process.env.R2_BUCKET || "").trim();
+  if (!accessKeyId || !secretAccessKey || !endpoint || !publicUrl || !bucket) return null;
+  return { endpoint, publicUrl, bucket, client: new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" }) };
+})();
+const isR2Photo = url => Boolean(r2) && typeof url === "string" && url.startsWith(r2.publicUrl + "/");
+
+async function saveToR2(objectPath, body) {
+  const address = `${r2.endpoint}/${r2.bucket}/${objectPath}`;
+  const saved = await r2.client.fetch(address, {
+    method: "PUT",
+    headers: { "Content-Type": "image/webp", "Cache-Control": "public, max-age=31536000, immutable" },
+    body
+  });
+  if (!saved.ok) throw new Error(`R2 answered ${saved.status}`);
+  // Look at the saved copy before anything points to it.
+  const check = await fetch(`${r2.publicUrl}/${objectPath}`, { signal: AbortSignal.timeout(20_000) });
+  const size = check.ok ? (await check.arrayBuffer()).byteLength : 0;
+  if (size !== body.length) throw new Error(`the saved copy could not be read back (${check.status})`);
+  return `${r2.publicUrl}/${objectPath}`;
+}
+
+const storagePhoto = input => sharp(input, { limitInputPixels: 50_000_000 })
+  .rotate()
+  .resize({ width: 1400, height: 1400, fit: "inside", withoutEnlargement: true })
+  .webp({ quality: 82, effort: 4 })
+  .toBuffer();
+
+// Copies a photo from Supabase Storage to R2. Returns "" when it can't be read
+// right now; the product then simply keeps its present address.
+async function copyPhotoToR2(url, productId) {
+  const input = await fetchStoredPhoto(url);
+  if (!input) return "";
+  const body = await storagePhoto(input);
+  const name = crypto.createHash("sha256").update(body).digest("hex").slice(0, 20);
+  return saveToR2(`products/${String(productId).replace(/[^a-z0-9_-]/gi, "")}/${name}.webp`, body);
+}
+
 async function uploadProductImage(value, productId = "new", stableName = "") {
   if (!isDataImage(value)) return value;
 
@@ -441,7 +490,7 @@ async function uploadProductImage(value, productId = "new", stableName = "") {
 
   const supabaseUrl = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) {
+  if (!r2 && (!supabaseUrl || !serviceKey)) {
     const error = new Error("Product image storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the API service.");
     error.status = 503;
     error.expose = true;
@@ -458,11 +507,7 @@ async function uploadProductImage(value, productId = "new", stableName = "") {
 
   let optimized;
   try {
-    optimized = await sharp(input, { limitInputPixels: 50_000_000 })
-      .rotate()
-      .resize({ width: 1400, height: 1400, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 82, effort: 4 })
-      .toBuffer();
+    optimized = await storagePhoto(input);
   } catch {
     const error = new Error("This product image could not be processed. Try a JPEG, PNG, WebP, AVIF, GIF, or TIFF image.");
     error.status = 400;
@@ -472,6 +517,18 @@ async function uploadProductImage(value, productId = "new", stableName = "") {
   const safeProductId = String(productId).replace(/[^a-z0-9_-]/gi, "") || "new";
   const safeFileName = String(stableName).replace(/[^a-z0-9_-]/gi, "");
   const objectPath = `products/${safeProductId}/${safeFileName || crypto.randomUUID()}.webp`;
+  if (r2) {
+    try {
+      // The name comes from the photo itself, so a file is never replaced by another photo.
+      const name = crypto.createHash("sha256").update(optimized).digest("hex").slice(0, 20);
+      return await saveToR2(`products/${safeProductId}/${name}.webp`, optimized);
+    } catch (cause) {
+      const error = new Error(`Could not store the photo of product ${productId}: ${cause.message}`);
+      error.status = 502;
+      error.expose = true;
+      throw error;
+    }
+  }
   const upload = await fetch(`${supabaseUrl}/storage/v1/object/${PRODUCT_IMAGE_BUCKET}/${objectPath}`, {
     method: "POST",
     headers: {
@@ -615,18 +672,20 @@ function rememberSmallPhoto(key, photo) {
 // stop asking for a minute.
 let storageRestsUntil = 0;
 async function fetchStoredPhoto(url) {
-  const storage = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  if (!storage || !url.startsWith(`${storage}/storage/v1/object/public/`) || Date.now() < storageRestsUntil) return null;
+  const fromR2 = isR2Photo(url);
+  const fromSupabase = Boolean(supabaseStorage()) && url.startsWith(supabaseStorage());
+  if (!fromR2 && (!fromSupabase || Date.now() < storageRestsUntil)) return null;
+  const rest = () => { if (!fromR2) storageRestsUntil = Date.now() + 60_000; };
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) {
-      if (response.status !== 404 && response.status !== 400) storageRestsUntil = Date.now() + 60_000;
+      if (response.status !== 404 && response.status !== 400) rest();
       return null;
     }
     const body = Buffer.from(await response.arrayBuffer());
     return body.length <= 20 * 1024 * 1024 ? body : null;
   } catch {
-    storageRestsUntil = Date.now() + 60_000;
+    rest();
     return null;
   }
 }
@@ -742,32 +801,49 @@ app.put("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/admin/migrate-images", isAdmin, asyncRoute(async (req, res) => {
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabaseUrl = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  if (!serviceKey || !supabaseUrl) return res.status(503).json({ error: "Supabase Storage migration is not configured." });
+  if (!r2 && (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.SUPABASE_URL)) return res.status(503).json({ error: "Photo storage is not configured." });
   const requestedLimit = Number(req.body?.limit);
   const limit = Math.min(Math.max(Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 10, 1), 25);
-  const { rows } = await pool.query(`SELECT id FROM products WHERE ${hasInlineProductImages} ORDER BY id LIMIT $1`, [limit]);
+  const after = Math.max(0, Math.floor(Number(req.body?.after)) || 0);
+  // The list in memory knows which products still have photos to move, without reading any photo.
+  const toMove = url => url.startsWith("/api/products/") || Boolean(r2 && supabaseStorage() && url.startsWith(supabaseStorage()));
+  const waiting = (await getCatalog()).filter(product => Number(product.id) > after && product.images.some(toMove)).map(product => Number(product.id)).sort((a, b) => a - b);
   let migratedProducts = 0;
   let migratedImages = 0;
-  for (const { id } of rows) {
-    const result = await pool.query("SELECT id, image, image_url, images FROM products WHERE id=$1", [id]);
-    const product = result.rows[0];
-    if (!product) continue;
-    const imageSources = storedPhotos(product);
-    const migratedGallery = [];
-    for (let index = 0; index < imageSources.length; index++) {
-      const source = imageSources[index];
-      const stored = await uploadProductImage(source, product.id, isDataImage(source) ? `legacy-${index + 1}` : "");
-      if (isDataImage(source)) migratedImages++;
-      migratedGallery.push(stored);
+  let leftForLater = 0;
+  let lastId = after;
+  for (const id of waiting.slice(0, limit)) {
+    lastId = id;
+    const client = await pool.connect();
+    try {
+      // Nobody can change this product while its photos are being moved.
+      await client.query("BEGIN");
+      const product = (await client.query("SELECT id, image, image_url, images FROM products WHERE id=$1 FOR UPDATE", [id])).rows[0];
+      const photos = product ? storedPhotos(product) : [];
+      const moved = [];
+      let changed = 0;
+      for (const [index, photo] of photos.entries()) {
+        let address = photo;
+        if (isDataImage(photo)) address = await uploadProductImage(photo, id, `legacy-${index + 1}`);
+        else if (r2 && supabaseStorage() && photo.startsWith(supabaseStorage())) address = await copyPhotoToR2(photo, id).catch(() => "") || photo;
+        if (address !== photo) changed++; else if (!isR2Photo(photo)) leftForLater++;
+        moved.push(address);
+      }
+      if (changed) {
+        const images = [...new Set(moved)];
+        await client.query("UPDATE products SET image=$1, image_url=NULL, images=$2, updated_at=NOW() WHERE id=$3", [images[0], JSON.stringify(images), id]);
+        migratedProducts++;
+        migratedImages += changed;
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
-    const finalImages = [...new Set(migratedGallery.filter(Boolean))];
-    await pool.query("UPDATE products SET image=$1, image_url=NULL, images=$2, updated_at=NOW() WHERE id=$3", [finalImages[0] || "", JSON.stringify(finalImages), product.id]);
-    migratedProducts++;
   }
-  const remaining = await pool.query(`SELECT COUNT(*)::int AS count FROM products WHERE ${hasInlineProductImages}`);
-  res.json({ migratedProducts, migratedImages, remainingProducts: remaining.rows[0].count });
+  res.json({ migratedProducts, migratedImages, leftForLater, lastId, remainingProducts: Math.max(0, waiting.length - limit) });
 }));
 app.delete("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
   const result = await pool.query("DELETE FROM products WHERE id=$1", [req.params.id]);

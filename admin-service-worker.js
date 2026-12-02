@@ -1,4 +1,4 @@
-const ADMIN_CACHE = "rays-admin-shell-v20";
+const ADMIN_CACHE = "rays-admin-shell-v21";
 const ADMIN_SHELL = ["/admin", "/admin.html", "/admin.css", "/admin-ui.js", "/fonts/figtree.woff2", "/admin.js", "/admin-editor.js", "/admin-login.js", "/admin-documents.js", "/admin-access.js", "/api-config.js", "/rays-enterprise-logo-new.jpg", "/admin-manifest.json", "/admin-pwa.js"];
 const ADMIN_PATHS = new Set(ADMIN_SHELL);
 self.addEventListener("install", event => {
