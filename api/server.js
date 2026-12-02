@@ -695,9 +695,11 @@ app.get("/api/products", asyncRoute(async (req, res) => {
   if (String(req.query.summary || "") === "1") {
     return res.set("Cache-Control", "no-store").json(products.map(product => ({ ...product, images: [], image: "", has_image: product.images.length > 0 })));
   }
-  // The shop asks without a "v": Vercel may answer from its own copy and refresh
-  // it behind the scenes. The admin page adds a "v" and always gets the newest.
-  res.set("Cache-Control", req.query.v ? "no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=86400");
+  // The shop asks without a "v": Vercel may answer at once from its own copy and
+  // refresh it behind the scenes (the shop then asks again, see loadProducts).
+  // Browsers must always ask. The admin page adds a "v" and gets the newest.
+  res.set("Cache-Control", req.query.v ? "no-store" : "no-cache");
+  if (!req.query.v) res.set("Vercel-CDN-Cache-Control", "public, max-age=30, stale-while-revalidate=86400");
   res.json(products);
 }));
 

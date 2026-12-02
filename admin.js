@@ -2240,7 +2240,10 @@ function orderPhoneDigits(phone) {
 updateOrderStatusById = async function(orderId, newStatus) {
     const order = sharedOrders.find(function(item) { return Number(item.id) === Number(orderId); });
     if (order && (order.status || "Pending") === newStatus) return;
-    if (!await askAdmin({ title: "Change order " + orderLabel(orderId) + " to " + newStatus + "?", yes: "Yes, " + newStatus.toLowerCase(), danger: newStatus === "Cancelled" })) {
+    const question = newStatus === "Cancelled"
+        ? { title: "Cancel order " + orderLabel(orderId) + "?", yes: "Cancel the order", no: "Keep the order", danger: true }
+        : { title: "Change order " + orderLabel(orderId) + " to " + newStatus + "?", yes: "Yes, change it", no: "Not now" };
+    if (!await askAdmin(question)) {
         renderSharedOrders(activeOrderFilter);
         return;
     }

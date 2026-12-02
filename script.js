@@ -1668,7 +1668,14 @@ async function loadProducts(options) {
             }
 
             fetchedProducts = await response.json();
-            catalogIsFresh = true;
+            // "Age" says how long ago Vercel made this copy. If it is not recent, show
+            // it now and fetch the newest list straight after.
+            const isOld = Number(response.headers.get("age")) > 30;
+            if (isOld && !(options && options.newest)) {
+                if (savedText) return loadProducts({ newest: true });
+                setTimeout(function() { loadProducts({ newest: true }); }, 0);
+            }
+            catalogIsFresh = !isOld;
             const resolveCatalogImageUrl = function(imageUrl) {
                 return typeof imageUrl === "string" && imageUrl.startsWith("/")
                     ? apiUrl + imageUrl
