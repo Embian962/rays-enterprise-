@@ -12,6 +12,14 @@ let products = [];
 let adminToken = sessionStorage.getItem("rays-admin-token") || "";
 function syncAdminChrome() { document.body.classList.toggle("admin-signed-in", Boolean(adminToken)); }
 
+// Customer names, notes, reviews and product names come from public forms.
+// Escape them before putting them into innerHTML so they show as plain text.
+function escapeAdminHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, function(char) {
+        return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char];
+    });
+}
+
 function getApiUrl() {
     return (window.RAYS_API_URL || "").replace(/\/$/, "");
 }
@@ -28,7 +36,7 @@ function normalizeAdminProductCategory(category) {
 
 async function adminRequest(path, options = {}) {
     if (!adminToken) {
-        alert("Sign in above before changing products.");
+        showAdminMessage("Sign in above before changing products.", "error");
         return null;
     }
 
@@ -46,6 +54,10 @@ async function adminRequest(path, options = {}) {
         if (response.status === 401) {
             sessionStorage.removeItem("rays-admin-token");
             adminToken = "";
+            window.adminSessionExpired = true;
+            updateAdminLoginStatus();
+            if (adminLoginStatus) adminLoginStatus.textContent = "Please sign in again. Your unfinished work is still here.";
+            throw new Error("Please sign in again.");
         }
         throw new Error(body.error || "The server could not save this change.");
     }
@@ -116,10 +128,10 @@ const productImageMigrationStatus = document.getElementById("productImageMigrati
 if (migrateProductImagesButton) {
     migrateProductImagesButton.addEventListener("click", async function() {
         if (!adminToken) {
-            alert("Sign in above before moving product photos to Storage.");
+            showAdminMessage("Sign in above before moving product photos to Storage.", "error");
             return;
         }
-        if (!window.confirm("This moves existing product photos to the public product-images bucket and replaces their inline database data with URLs. All gallery photos will be preserved. Continue?")) return;
+        if (!await askAdmin({ title: "Move older photos?", body: "Every photo is kept. Make a database backup first. This can take several minutes.", yes: "Move photos" })) return;
 
         migrateProductImagesButton.disabled = true;
         if (productImageMigrationStatus) productImageMigrationStatus.textContent = "Starting image migration…";
@@ -185,6 +197,15 @@ function updateAdminLoginStatus() {
     }
 }
 
+// Called by admin-login.js when the owner signs back in after a session ended.
+window.resumeAdminSession = function(token) {
+    adminToken = token;
+    window.adminSessionExpired = false;
+    updateAdminLoginStatus();
+    loadSharedOrders();
+    showAdminMessage("Signed in. You can carry on where you stopped.");
+};
+
 if (adminLogoutButton) {
     adminLogoutButton.addEventListener("click", function() {
         sessionStorage.removeItem("rays-admin-token");
@@ -232,10 +253,10 @@ function getProductImages(product) {
     return [...new Set([legacy, ...images].filter(value => typeof value === "string" && value.trim()))];
 }
 function validateImageFiles(files) {
-    if (files.length > MAX_PRODUCT_IMAGE_COUNT) { alert("Please choose no more than " + MAX_PRODUCT_IMAGE_COUNT + " images."); return false; }
-    if (files.some(file => !/^image\/(jpeg|png|webp|avif|gif|tiff|svg\+xml)$/i.test(file.type))) { alert("Use JPEG, PNG, WebP, AVIF, GIF, TIFF, or SVG product images."); return false; }
-    if (files.some(file => file.size > MAX_PRODUCT_IMAGE_BYTES)) { alert("Each original image must be smaller than 15 MB."); return false; }
-    if (files.reduce((sum, file) => sum + file.size, 0) > MAX_PRODUCT_IMAGE_TOTAL_BYTES) { alert("The selected original images must total less than 40 MB."); return false; }
+    if (files.length > MAX_PRODUCT_IMAGE_COUNT) { showAdminMessage("Please choose no more than " + MAX_PRODUCT_IMAGE_COUNT + " images.", "error"); return false; }
+    if (files.some(file => !/^image\/(jpeg|png|webp|avif|gif|tiff|svg\+xml)$/i.test(file.type))) { showAdminMessage("Use JPEG, PNG, WebP, AVIF, GIF, TIFF, or SVG product images.", "error"); return false; }
+    if (files.some(file => file.size > MAX_PRODUCT_IMAGE_BYTES)) { showAdminMessage("Each original image must be smaller than 15 MB.", "error"); return false; }
+    if (files.reduce((sum, file) => sum + file.size, 0) > MAX_PRODUCT_IMAGE_TOTAL_BYTES) { showAdminMessage("The selected original images must total less than 40 MB.", "error"); return false; }
     return true;
 }
 async function readImageFiles(files) {
@@ -305,13 +326,34 @@ productForm.addEventListener("submit", async function(event) {
         const response = await adminRequest("/api/products", { method: "POST", body: JSON.stringify(product) });
         if (!response) return;
         products.unshift(await response.json());
-        alert(images.length ? "Product added successfully!" : "Product added successfully without an image. You can add images later.");
+        showAdminMessage(images.length ? "Product added successfully!" : "Product added successfully without an image. You can add images later.");
         productForm.reset(); displayAdminProducts(); updateDashboard();
-    } catch (error) { console.warn("API product save failed:", error); alert(error.message); }
+    } catch (error) { console.warn("API product save failed:", error); showAdminMessage(error.message, "error"); }
     finally { productForm.dataset.submitting = "false"; if (submitButton) { submitButton.disabled = false; submitButton.textContent = "Add Product"; } }
 });
 // DISPLAY PRODUCTS
 // ==========================================
+
+// Long lists are shown a part at a time, so the admin stays quick on a phone.
+const ADMIN_LIST_STEP = 24;
+let adminProductLimit = ADMIN_LIST_STEP;
+
+function adminPhoto(product, width) {
+    const photo = getProductImages(product)[0] || product.image_url || product.image || "";
+    if (/\/api\/products\/[^/]+\/images\/\d+\?v=/.test(photo)) return photo + "&w=" + width;
+    const index = Array.isArray(product.images) ? product.images.indexOf(photo) : -1;
+    if (index < 0 || !/^https?:/.test(photo)) return photo;
+    return getApiUrl() + "/api/products/" + encodeURIComponent(product.id) + "/images/" + index + "?v=" + encodeURIComponent(photo.slice(-40)) + "&w=" + width;
+}
+
+function showMoreButton(remaining, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "admin-show-more";
+    button.textContent = "Show more (" + remaining + " more)";
+    button.addEventListener("click", onClick);
+    return button;
+}
 
 function displayAdminProducts() {
 
@@ -329,7 +371,7 @@ function displayAdminProducts() {
         searchWrap.className = "admin-product-search";
         searchWrap.innerHTML = '<label for="admin-product-search">Search products</label><input type="search" id="admin-product-search" placeholder="Search by name, category, or ID" autocomplete="off">';
         productList.parentElement?.insertBefore(searchWrap, productList);
-        searchWrap.querySelector("input")?.addEventListener("input", displayAdminProducts);
+        searchWrap.querySelector("input")?.addEventListener("input", function() { adminProductLimit = ADMIN_LIST_STEP; displayAdminProducts(); });
     }    productList.innerHTML = "";
     const seenProductIds = new Set();
     const search = (document.getElementById("admin-product-search")?.value || "").toLowerCase().trim();
@@ -357,7 +399,7 @@ function displayAdminProducts() {
         return Number(bHasImage) - Number(aHasImage);
     });
 
-    visibleProducts.forEach(function(product) {
+    visibleProducts.slice(0, adminProductLimit).forEach(function(product) {
         const productKey = String(product.id || "");
         if (productKey && seenProductIds.has(productKey)) return;
         if (productKey) seenProductIds.add(productKey);
@@ -378,8 +420,9 @@ function displayAdminProducts() {
         productItem.innerHTML = `
 
             <img
-                src="${product.image_url || product.image || getProductImages(product)[0] || "rays-enterprise-catalog-logo.jpg"}"
-                alt="${product.name}"
+                src="${escapeAdminHtml(adminPhoto(product, 400) || "product-placeholder.svg")}"
+                onerror="this.onerror=null;this.src='product-placeholder.svg'"
+                alt="${escapeAdminHtml(product.name)}"
                 loading="lazy"
                 decoding="async"
                 style="
@@ -390,7 +433,7 @@ function displayAdminProducts() {
             >
 
             <h3>
-                ${product.name}
+                ${escapeAdminHtml(product.name)}
             </h3>
 
             <p>
@@ -398,14 +441,14 @@ function displayAdminProducts() {
             </p>
 
             <p>
-                Category: ${product.category}
+                Category: ${escapeAdminHtml(product.category)}
             </p>
 
             <p>
                 Colours: ${
                     Array.isArray(product.colors) &&
                     product.colors.length > 0
-                        ? product.colors.join(", ")
+                        ? escapeAdminHtml(product.colors.join(", "))
                         : "Not specified"
                 }
             </p>
@@ -435,6 +478,9 @@ function displayAdminProducts() {
 
     });
 
+    const remaining = visibleProducts.length - adminProductLimit;
+    if (remaining > 0) productList.appendChild(showMoreButton(remaining, function() { adminProductLimit += ADMIN_LIST_STEP; displayAdminProducts(); }));
+
 }
 
 
@@ -444,21 +490,11 @@ function displayAdminProducts() {
 
 async function deleteProduct(index) {
 
-    const confirmDelete =
-        confirm(
-            "Are you sure you want to delete this product?"
-        );
-
-
-    if (!confirmDelete) {
-        return;
-    }
-
-
     const product = products[index];
+    if (!await askAdmin({ title: "Delete " + (product ? product.name : "this product") + "?", body: "It will disappear from the shop. This can't be undone.", yes: "Delete", danger: true })) return;
 
     if (!product || !product.id) {
-        alert("This product has not been saved to the shared catalog yet.");
+        showAdminMessage("This product has not been saved to the shop yet.", "error");
         return;
     }
 
@@ -471,7 +507,7 @@ async function deleteProduct(index) {
 
         products.splice(index, 1);
     } catch (error) {
-        alert(error.message);
+        showAdminMessage(error.message, "error");
         return;
     }
 
@@ -628,7 +664,7 @@ editProductForm.addEventListener(
                 product.images = images;
                 product.image = images[0] || "";
                 saveEditedProduct(index);
-            }).catch(function(error) { alert(error.message || "Could not process the selected images."); });
+            }).catch(function(error) { showAdminMessage(error.message || "Could not process the selected images.", "error"); });
         } else {
             saveEditedProduct(index);
         }
@@ -646,7 +682,7 @@ async function saveEditedProduct(index) {
     const product = products[index];
 
     if (!product || !product.id) {
-        alert("This product has not been saved to the shared catalog yet.");
+        showAdminMessage("This product has not been saved to the shop yet.", "error");
         return;
     }
 
@@ -660,7 +696,7 @@ async function saveEditedProduct(index) {
 
         products[index] = await response.json();
     } catch (error) {
-        alert(error.message);
+        showAdminMessage(error.message, "error");
         return;
     }
 
@@ -676,11 +712,12 @@ async function saveEditedProduct(index) {
 
 
     document.getElementById("edit-section").hidden = true;
+    // Closing the editor must also unlock page scrolling (it stayed locked before).
+    document.body.classList.remove("edit-editor-open", "image-editor-open");
+    document.body.style.overflow = "";
 
 
-    alert(
-        "Product updated successfully!"
-    );
+    showAdminMessage("Product updated successfully!");
 
 }
 
@@ -775,8 +812,8 @@ displayOrders = function() {
                         productsHTML += `
 
                             <p>
-                                ${product.name}
-                                × ${product.quantity}
+                                ${escapeAdminHtml(product.name)}
+                                × ${escapeAdminHtml(product.quantity)}
                                 —
                                 KSh ${itemTotal.toLocaleString()}
                             </p>
@@ -804,31 +841,31 @@ displayOrders = function() {
             orderItem.innerHTML = `
 
                 <h3>
-                    Order #${order.id}
+                    Order #${escapeAdminHtml(order.id)}
                 </h3>
 
 
                 <p>
                     <strong>Customer:</strong>
-                    ${order.customerName || "N/A"}
+                    ${escapeAdminHtml(order.customerName || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Phone:</strong>
-                    ${order.customerPhone || "N/A"}
+                    ${escapeAdminHtml(order.customerPhone || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Location:</strong>
-                    ${order.customerLocation || "N/A"}
+                    ${escapeAdminHtml(order.customerLocation || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Notes:</strong>
-                    ${order.customerNotes || "None"}
+                    ${escapeAdminHtml(order.customerNotes || "None")}
                 </p>
 
 
@@ -848,13 +885,13 @@ displayOrders = function() {
 
                 <p>
                     <strong>Date:</strong>
-                    ${order.date || "N/A"}
+                    ${escapeAdminHtml(order.date || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Status:</strong>
-                    ${orderStatus}
+                    ${escapeAdminHtml(orderStatus)}
                 </p>
 
 
@@ -953,9 +990,7 @@ function updateOrderStatus(
 
     if (!orders[index]) {
 
-        alert(
-            "Order could not be found."
-        );
+        showAdminMessage("Order could not be found.", "error");
 
         return;
     }
@@ -976,10 +1011,8 @@ function updateOrderStatus(
     updateDashboard();
 
 
-    alert(
-        "Order status updated to " +
-        newStatus
-    );
+    showAdminMessage("Order status updated to " +
+        newStatus);
 
 }
 
@@ -1030,11 +1063,12 @@ function deleteOrder(index) {
 function showSaleDetails(item) {
     const existing = document.getElementById("sale-details-modal"); if (existing) existing.remove();
     const modal = document.createElement("div"); modal.id = "sale-details-modal"; modal.className = "sale-details-modal";
-    const source = item.label === "Offline sale" ? offlineSalesCache : sharedOrders;
-    const record = source.find(function(entry) { return item.label === "Offline sale" ? Number(entry.id) === Number(item.id) : Number(entry.id) === Number(item.id); });
-    const customer = record ? (record.customer_name || record.customerName || "Not provided") : "Not available";
-    const phone = record ? (record.customer_phone || record.customerPhone || "") : "";
-    modal.innerHTML = `<div class="sale-details-card"><button type="button" class="panel-close-button" aria-label="Close sale details">×</button><h2>${item.label}</h2><p><strong>Date:</strong> ${new Date(item.date).toLocaleString()}</p><p><strong>Total:</strong> KSh ${item.total.toLocaleString()}</p><p><strong>Customer:</strong> ${customer}</p>${phone ? `<p><strong>Phone:</strong> <a href="tel:${phone}">${phone}</a> &nbsp; <a href="https://wa.me/${phone.replace(/\D/g, "")}" target="_blank" rel="noopener">WhatsApp</a></p>` : ""}<button type="button" class="sale-details-close">Close</button></div>`;
+    const source = item.label === "In-shop sale" ? offlineSalesCache : sharedOrders;
+    const record = source.find(function(entry) { return item.label === "In-shop sale" ? Number(entry.id) === Number(item.id) : Number(entry.id) === Number(item.id); });
+    const customer = escapeAdminHtml(record ? (record.customer_name || record.customerName || "Not provided") : "Not available");
+    const phone = String(record ? (record.customer_phone || record.customerPhone || "") : "");
+    const telPhone = phone.replace(/[^\d+]/g, "");
+    modal.innerHTML = `<div class="sale-details-card"><button type="button" class="panel-close-button" aria-label="Close sale details">×</button><h2>${escapeAdminHtml(item.label)}</h2><p><strong>Date:</strong> ${new Date(item.date).toLocaleString()}</p><p><strong>Total:</strong> KSh ${item.total.toLocaleString()}</p><p><strong>Customer:</strong> ${customer}</p>${phone ? `<p><strong>Phone:</strong> <a href="tel:${telPhone}">${escapeAdminHtml(phone)}</a> &nbsp; <a href="https://wa.me/${phone.replace(/\D/g, "")}" target="_blank" rel="noopener">WhatsApp</a></p>` : ""}<button type="button" class="sale-details-close">Close</button></div>`;
     document.body.appendChild(modal); modal.querySelector(".panel-close-button").addEventListener("click", function() { modal.remove(); }); modal.querySelector(".sale-details-close").addEventListener("click", function() { modal.remove(); });
 }
 let offlineSalesCache = [];
@@ -1045,7 +1079,7 @@ async function refreshDashboardDetails() {
     const recent = document.getElementById("recent-sales-list");
     if (lowStock) {
         const alerts = products.filter(function(product) { return Number(product.stock) <= 3; }).slice(0, 8);
-        lowStock.innerHTML = alerts.length ? alerts.map(function(product) { return `<div class="dashboard-list-row"><span>${product.name}</span><strong>${Number(product.stock) || 0} left</strong></div>`; }).join("") : "<p>All products have healthy stock.</p>";
+        lowStock.innerHTML = alerts.length ? alerts.map(function(product) { return `<div class="dashboard-list-row"><span>${escapeAdminHtml(product.name)}</span><strong>${Number(product.stock) || 0} left</strong></div>`; }).join("") : "<p>All products have healthy stock.</p>";
     }
     if (!adminToken || dashboardDetailsRequest) return dashboardDetailsRequest;
     dashboardDetailsRequest = Promise.all([adminRequest("/api/offline-sales"), adminRequest("/api/admin/sales-report")]).then(async function(responses) {
@@ -1054,8 +1088,8 @@ async function refreshDashboardDetails() {
         offlineSalesCache = Array.isArray(sales) ? sales : [];
         const periodStart = new Date(monthlySalesReportCache.period_start || 0).getTime();
         const periodEnd = new Date(monthlySalesReportCache.period_end || Date.now()).getTime();
-        const activity = sharedOrders.map(function(order) { return { id: order.id, date: (order.status === "Completed" && order.completedAt) || order.createdAt || order.created_at, label: "Online order", total: Number(order.total) || 0 }; }).concat(offlineSalesCache.map(function(sale) { return { id: sale.id, date: sale.created_at, label: "Offline sale", total: Number(sale.total) || 0 }; })).filter(function(item) { const time = new Date(item.date).getTime(); return time >= periodStart && time <= periodEnd; }).sort(function(a,b) { return new Date(b.date) - new Date(a.date); }).slice(0, 6);
-        if (recent) { recent.innerHTML = activity.length ? activity.map(function(item, itemIndex) { return `<button type="button" class="dashboard-list-row dashboard-sale-row" data-sale-type="${item.label === "Offline sale" ? "offline" : "online"}" data-sale-index="${itemIndex}"><span>${item.label}<small>${new Date(item.date).toLocaleString()}</small></span><strong>KSh ${item.total.toLocaleString()}</strong></button>`; }).join("") : "<p>No sales recorded yet.</p>"; recent.querySelectorAll(".dashboard-sale-row").forEach(function(row) { row.addEventListener("click", function() { const item = activity[Number(row.dataset.saleIndex)]; if (item) showSaleDetails(item); }); }); }
+        const activity = sharedOrders.map(function(order) { return { id: order.id, date: (order.status === "Completed" && order.completedAt) || order.createdAt || order.created_at, label: "Online order", total: Number(order.total) || 0 }; }).concat(offlineSalesCache.map(function(sale) { return { id: sale.id, date: sale.created_at, label: "In-shop sale", total: Number(sale.total) || 0 }; })).filter(function(item) { const time = new Date(item.date).getTime(); return time >= periodStart && time <= periodEnd; }).sort(function(a,b) { return new Date(b.date) - new Date(a.date); }).slice(0, 6);
+        if (recent) { recent.innerHTML = activity.length ? activity.map(function(item, itemIndex) { return `<button type="button" class="dashboard-list-row dashboard-sale-row" data-sale-type="${item.label === "In-shop sale" ? "offline" : "online"}" data-sale-index="${itemIndex}"><span>${item.label}<small>${new Date(item.date).toLocaleString()}</small></span><strong>KSh ${item.total.toLocaleString()}</strong></button>`; }).join("") : "<p>No sales recorded yet.</p>"; recent.querySelectorAll(".dashboard-sale-row").forEach(function(row) { row.addEventListener("click", function() { const item = activity[Number(row.dataset.saleIndex)]; if (item) showSaleDetails(item); }); }); }
         updateDashboard();
     }).catch(function() { if (recent) recent.innerHTML = "<p>Sales activity unavailable.</p>"; }).finally(function() { dashboardDetailsRequest = null; });
     return dashboardDetailsRequest;
@@ -1383,8 +1417,8 @@ function showAdminSection(filter) {
                         productsHTML += `
 
                             <p>
-                                ${product.name}
-                                × ${product.quantity}
+                                ${escapeAdminHtml(product.name)}
+                                × ${escapeAdminHtml(product.quantity)}
                                 —
                                 KSh
                                 ${itemTotal.toLocaleString()}
@@ -1407,31 +1441,31 @@ function showAdminSection(filter) {
                 <div class="admin-order">
 
                     <h3>
-                        Order #${order.id}
+                        Order #${escapeAdminHtml(order.id)}
                     </h3>
 
 
                     <p>
                         <strong>Customer:</strong>
-                        ${order.customerName || "N/A"}
+                        ${escapeAdminHtml(order.customerName || "N/A")}
                     </p>
 
 
                     <p>
                         <strong>Phone:</strong>
-                        ${order.customerPhone || "N/A"}
+                        ${escapeAdminHtml(order.customerPhone || "N/A")}
                     </p>
 
 
                     <p>
                         <strong>Location:</strong>
-                        ${order.customerLocation || "N/A"}
+                        ${escapeAdminHtml(order.customerLocation || "N/A")}
                     </p>
 
 
                     <p>
                         <strong>Notes:</strong>
-                        ${order.customerNotes || "None"}
+                        ${escapeAdminHtml(order.customerNotes || "None")}
                     </p>
 
 
@@ -1454,13 +1488,13 @@ function showAdminSection(filter) {
 
                     <p>
                         <strong>Date:</strong>
-                        ${order.date || "N/A"}
+                        ${escapeAdminHtml(order.date || "N/A")}
                     </p>
 
 
                     <p>
                         <strong>Status:</strong>
-                        ${orderStatus}
+                        ${escapeAdminHtml(orderStatus)}
                     </p>
 
                 </div>
@@ -1514,7 +1548,7 @@ function openAdminPanel(section) {
 
         if (!ordersSection) {
 
-            alert("Orders panel could not be found.");
+            showAdminMessage("Orders panel could not be found.", "error");
 
             return;
         }
@@ -1666,8 +1700,8 @@ displayOrdersByStatus = function(filter) {
                             <div class="order-product-row">
 
                                 <span>
-                                    ${product.name}
-                                    × ${product.quantity}
+                                    ${escapeAdminHtml(product.name)}
+                                    × ${escapeAdminHtml(product.quantity)}
                                 </span>
 
                                 <strong>
@@ -1704,31 +1738,31 @@ displayOrdersByStatus = function(filter) {
             orderItem.innerHTML = `
 
                 <h3>
-                    Order #${order.id}
+                    Order #${escapeAdminHtml(order.id)}
                 </h3>
 
 
                 <p>
                     <strong>Customer:</strong>
-                    ${order.customerName || "N/A"}
+                    ${escapeAdminHtml(order.customerName || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Phone:</strong>
-                    ${order.customerPhone || "N/A"}
+                    ${escapeAdminHtml(order.customerPhone || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Location:</strong>
-                    ${order.customerLocation || "N/A"}
+                    ${escapeAdminHtml(order.customerLocation || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Notes:</strong>
-                    ${order.customerNotes || "None"}
+                    ${escapeAdminHtml(order.customerNotes || "None")}
                 </p>
 
 
@@ -1755,13 +1789,13 @@ displayOrdersByStatus = function(filter) {
 
                 <p>
                     <strong>Date:</strong>
-                    ${order.date || "N/A"}
+                    ${escapeAdminHtml(order.date || "N/A")}
                 </p>
 
 
                 <p>
                     <strong>Status:</strong>
-                    ${orderStatus}
+                    ${escapeAdminHtml(orderStatus)}
                 </p>
 
 
@@ -1773,7 +1807,7 @@ displayOrdersByStatus = function(filter) {
                 <select
                     onchange="
                         updateOrderStatusById(
-                            ${order.id},
+                            ${escapeAdminHtml(order.id)},
                             this.value
                         )
                     "
@@ -1836,7 +1870,7 @@ displayOrdersByStatus = function(filter) {
                 <button
                     type="button"
                     onclick="
-                        deleteOrderById(${order.id})
+                        deleteOrderById(${escapeAdminHtml(order.id)})
                     "
                 >
                     Delete Order
@@ -1878,7 +1912,7 @@ function updateOrderStatusById(
 
     if (!order) {
 
-        alert("Order could not be found.");
+        showAdminMessage("Order could not be found.", "error");
 
         return;
     }
@@ -1903,12 +1937,10 @@ function updateOrderStatusById(
     displayOrdersByStatus(activeOrderFilter);
 
 
-    alert(
-        "Order #" +
+    showAdminMessage("Order #" +
         orderId +
         " updated to " +
-        newStatus
-    );
+        newStatus, "error");
 
 }
 
@@ -2018,12 +2050,12 @@ displayAdminReviews = function() {
         reviewItem.className = "admin-review";
 
         reviewItem.innerHTML = `
-            <h3>${review.name}</h3>
+            <h3>${escapeAdminHtml(review.name)}</h3>
             <p class="review-stars">${"★".repeat(Number(review.rating) || 0)}${"☆".repeat(5 - (Number(review.rating) || 0))}</p>
-            <p><strong>Product:</strong> ${review.product || "General feedback"}</p>
-            <p>${review.comment}</p>
-            <p><small>${review.date || ""}</small></p>
-            <button type="button" onclick="deleteReview(${review.id})">Delete Feedback</button>
+            <p><strong>Product:</strong> ${escapeAdminHtml(review.product || "General feedback")}</p>
+            <p>${escapeAdminHtml(review.comment)}</p>
+            <p><small>${escapeAdminHtml(review.date || "")}</small></p>
+            <button type="button" onclick="deleteReview(${Number(review.id)})">Delete Feedback</button>
         `;
 
         reviewList.appendChild(reviewItem);
@@ -2116,10 +2148,10 @@ function renderSharedOrders(filter = activeOrderFilter) {
 
     visibleOrders.forEach(function(order) {
         const productsHtml = (order.products || []).map(function(product) {
-            const image = product.image || product.image_url || (Array.isArray(product.images) && product.images[0]) || "rays-enterprise-catalog-logo.jpg";
+            const image = product.image || product.image_url || (Array.isArray(product.images) && product.images[0]) || "product-placeholder.svg";
             const safeImage = String(image).replace(/&/g, "&amp;").replace(/\"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             const safeName = String(product.name || "Product").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            return "<div class='admin-order-item'><img class='admin-order-item-image' src=\"" + safeImage + "\" alt=\"" + safeName + "\" loading='lazy' onerror=\"this.onerror=null;this.src='rays-enterprise-catalog-logo.jpg'\"><div><strong>" + safeName + "</strong><span> × " + product.quantity + " — KSh " +
+            return "<div class='admin-order-item'><img class='admin-order-item-image' src=\"" + safeImage + "\" alt=\"" + safeName + "\" loading='lazy' onerror=\"this.onerror=null;this.src='product-placeholder.svg'\"><div><strong>" + safeName + "</strong><span> × " + escapeAdminHtml(product.quantity) + " — KSh " +
                 (Number(product.price) * Number(product.quantity)).toLocaleString() + "</span></div></div>";
         }).join("");
 
@@ -2129,24 +2161,33 @@ function renderSharedOrders(filter = activeOrderFilter) {
         const orderStatus = order.status || "Pending";
         card.innerHTML =
             "<div class='admin-order-header'>" +
-                "<div><span class='admin-order-label'>Order</span><h3>" + orderNumber + "</h3></div>" +
-                "<span class='admin-order-status'>" + orderStatus + "</span>" +
+                "<div><span class='admin-order-label'>Order</span><h3>" + escapeAdminHtml(orderNumber) + "</h3></div>" +
+                "<span class='admin-order-status'>" + escapeAdminHtml(orderStatus) + "</span>" +
             "</div>" +
-            "<div class='admin-order-meta'><span>Placed " + (order.date || "N/A") + "</span></div>" +
+            "<div class='admin-order-meta'><span>Placed " + escapeAdminHtml(order.date || "N/A") + "</span></div>" +
             "<div class='admin-order-grid'>" +
                 "<section class='admin-order-panel'><h4>Customer</h4>" +
-                    "<p><strong>" + (order.customerName || "N/A") + "</strong></p>" +
-                    "<p>" + (order.customerPhone || "No phone") + "</p>" +
+                                        "<p><strong>" + escapeAdminHtml(order.customerName || "N/A") + "</strong></p>" +
+                    "<p>" + escapeAdminHtml(order.customerPhone || "No phone") + "</p>" +
+                    (orderPhoneDigits(order.customerPhone)
+                        ? "<p class='admin-order-contact'><a class='admin-call-button' href='tel:+" + orderPhoneDigits(order.customerPhone) + "'>" + ADMIN_CALL_ICON + " Call</a>" +
+                          "<a class='admin-whatsapp-button' target='_blank' rel='noopener' href='https://wa.me/" + orderPhoneDigits(order.customerPhone) + "?text=" +
+                          encodeURIComponent("Hello " + (order.customerName || "") + ", this is Ray's Enterprise about your order " + (order.orderNumber || "") + ".").replace(/'/g, "%27") + "'>" + ADMIN_CHAT_ICON + " WhatsApp</a></p>"
+                        : "") +
                 "</section>" +
                 "<section class='admin-order-panel'><h4>Delivery</h4>" +
-                    "<p>" + (order.customerLocation || "N/A") + "</p>" +
-                    "<p class='admin-order-notes'><strong>Note:</strong> " + (order.customerNotes || "None") + "</p>" +
+                    "<p>" + escapeAdminHtml(order.customerLocation || "N/A") + "</p>" +
+                    "<p class='admin-order-notes'><strong>Note:</strong> " + escapeAdminHtml(order.customerNotes || "None") + "</p>" +
                 "</section>" +
             "</div>" +
             "<section class='admin-order-items'><h4>Items ordered</h4>" + productsHtml + "</section>" +
             "<div class='admin-order-footer'>" +
                 "<div><span class='admin-order-label'>Order total</span><strong>KSh " + Number(order.total || 0).toLocaleString() + "</strong></div>" +
-                "<div><span class='admin-order-label'>Payment</span><strong>" + (order.paymentMethod || "N/A") + "</strong></div>" +
+                "<div><span class='admin-order-label'>Payment</span><strong>" + escapeAdminHtml(order.paymentMethod || "N/A") + "</strong>" +
+                    "<span class='admin-order-payment-status'>" + escapeAdminHtml(order.paymentStatus || "Pending") + "</span>" +
+                    (order.paymentReference ? "<span class='admin-order-payment-code'>M-Pesa code: <strong>" + escapeAdminHtml(order.paymentReference) + "</strong></span>" : "") +
+                    (order.paymentStatus === "Paid" ? "" : "<button type='button' data-mark-paid='" + Number(order.id) + "'>Mark as paid</button>") +
+                "</div>" +
             "</div>" +
             "<div class='admin-order-actions'><label>Update status <select data-order-id='" + order.id + "'>" +
                 ["Pending", "Processing", "Completed", "Cancelled"].map(function(status) {
@@ -2160,6 +2201,9 @@ function renderSharedOrders(filter = activeOrderFilter) {
         });
         card.querySelector("[data-delete-order]").addEventListener("click", function() {
             deleteOrderById(order.id);
+        });
+        card.querySelector("[data-mark-paid]")?.addEventListener("click", function() {
+            markOrderPaid(order);
         });
         ordersList.appendChild(card);
     });
@@ -2180,11 +2224,30 @@ async function loadSharedOrders() {
     }
 }
 
+function orderLabel(orderId) {
+    const order = sharedOrders.find(function(item) { return Number(item.id) === Number(orderId); });
+    return (order && order.orderNumber) || ("No." + String(orderId).padStart(3, "0"));
+}
+
+// Phone number for tel: and wa.me links (Kenyan 07xx/01xx -> 2547xx/2541xx).
+function orderPhoneDigits(phone) {
+    const digits = String(phone || "").replace(/\D/g, "");
+    if (/^0[17]\d{8}$/.test(digits)) return "254" + digits.slice(1);
+    return digits;
+}
+
 updateOrderStatusById = async function(orderId, newStatus) {
+    const order = sharedOrders.find(function(item) { return Number(item.id) === Number(orderId); });
+    if (order && (order.status || "Pending") === newStatus) return;
+    if (!await askAdmin({ title: "Change order " + orderLabel(orderId) + " to " + newStatus + "?", yes: "Yes, " + newStatus.toLowerCase(), danger: newStatus === "Cancelled" })) {
+        renderSharedOrders(activeOrderFilter);
+        return;
+    }
+    const restock = newStatus === "Cancelled" && await askAdmin({ title: "Put the items back in stock?", body: "Choose yes if order " + orderLabel(orderId) + " never left the shop, or came back.", yes: "Yes, put back", no: "No" });
     try {
         const response = await adminRequest("/api/orders/" + orderId, {
             method: "PATCH",
-            body: JSON.stringify({ status: newStatus })
+            body: JSON.stringify({ status: newStatus, restock: restock })
         });
         if (!response) return;
         const updatedOrder = await response.json();
@@ -2194,20 +2257,79 @@ updateOrderStatusById = async function(orderId, newStatus) {
         renderSharedOrders(activeOrderFilter);
         updateDashboard();
     } catch (error) {
-        alert(error.message || "Could not update this order.");
+        showAdminMessage(error.message || "Could not update this order.", "error");
+    }
+}
+
+// Customer messages inbox (from the shop's Contact page).
+const MESSAGES_SEEN_KEY = "rays-admin-messages-seen";
+async function loadContactMessages(markSeen) {
+    const list = document.getElementById("messages-list");
+    if (!adminToken) return;
+    try {
+        const response = await adminRequest("/api/contact-messages");
+        if (!response) return;
+        const messages = await response.json();
+        const lastSeen = Number(localStorage.getItem(MESSAGES_SEEN_KEY) || 0);
+        const unread = messages.filter(function(item) { return new Date(item.created_at).getTime() > lastSeen; }).length;
+        setAdminTabBadge("messages-unread-count", unread);
+        setAdminTabBadge("tab-messages-count", unread);
+        if (list) {
+            list.innerHTML = messages.length ? messages.map(function(item) {
+                const isNew = new Date(item.created_at).getTime() > lastSeen;
+                const digits = orderPhoneDigits(item.customer_phone);
+                return "<article class='admin-review admin-message" + (isNew ? " is-new" : "") + "'>" +
+                    "<h3>" + escapeAdminHtml(item.customer_name) + (isNew ? " <span class='admin-message-new'>New</span>" : "") + "</h3>" +
+                    "<p>" + escapeAdminHtml(item.message) + "</p>" +
+                    "<p><small>" + escapeAdminHtml(new Date(item.created_at).toLocaleString()) + (item.customer_phone ? " \u00b7 " + escapeAdminHtml(item.customer_phone) : " \u00b7 no phone given (they also sent it by WhatsApp)") + "</small></p>" +
+                    (digits ? "<p class='admin-order-contact'><a class='admin-call-button' href='tel:+" + digits + "'>" + ADMIN_CALL_ICON + " Call</a><a class='admin-whatsapp-button' target='_blank' rel='noopener' href='https://wa.me/" + digits + "'>" + ADMIN_CHAT_ICON + " WhatsApp</a></p>" : "") +
+                    "</article>";
+            }).join("") : "<p>No messages yet.</p>";
+        }
+        if (markSeen && messages.length) {
+            localStorage.setItem(MESSAGES_SEEN_KEY, String(Date.now()));
+            setAdminTabBadge("messages-unread-count", 0);
+            setAdminTabBadge("tab-messages-count", 0);
+        }
+    } catch (error) {
+        if (list) list.innerHTML = "<p>Messages could not be loaded. Check your connection and try again.</p>";
+    }
+}
+document.addEventListener("admin:view", function(event) { if (event.detail === "messages") loadContactMessages(true); });
+setTimeout(function() { loadContactMessages(false); }, 1500);
+
+async function markOrderPaid(order) {
+    const label = order.orderNumber || ("No." + String(order.id).padStart(3, "0"));
+    if (!await askAdmin({ title: "Mark order " + label + " as paid?", body: "KSh " + Number(order.total || 0).toLocaleString() + ". Only do this after you have seen the money arrive.", yes: "Mark as paid" })) return;
+    try {
+        const response = await adminRequest("/api/orders/" + order.id, {
+            method: "PATCH",
+            body: JSON.stringify({ paymentStatus: "Paid" })
+        });
+        if (!response) return;
+        const updatedOrder = await response.json();
+        sharedOrders = sharedOrders.map(function(item) {
+            return Number(item.id) === Number(order.id) ? updatedOrder : item;
+        });
+        renderSharedOrders(activeOrderFilter);
+    } catch (error) {
+        showAdminMessage(error.message || "Could not update this order.", "error");
     }
 }
 
 deleteOrderById = async function(orderId) {
-    if (!confirm("Delete " + (sharedOrders.find(function(order) { return Number(order.id) === Number(orderId); })?.orderNumber || ("No." + String(orderId).padStart(3, "0"))) + "?")) return;
+    if (!await askAdmin({ title: "Delete order " + orderLabel(orderId) + "?", body: "This can't be undone.", yes: "Delete", danger: true })) return;
+    const order = sharedOrders.find(function(item) { return Number(item.id) === Number(orderId); });
+    const restock = order && order.status !== "Cancelled" && order.status !== "Completed"
+        && await askAdmin({ title: "Put the items back in stock?", body: "Choose yes if the order never left the shop, or came back.", yes: "Yes, put back", no: "No" });
     try {
-        const response = await adminRequest("/api/orders/" + orderId, { method: "DELETE" });
+        const response = await adminRequest("/api/orders/" + orderId + (restock ? "?restock=1" : ""), { method: "DELETE" });
         if (!response) return;
         sharedOrders = sharedOrders.filter(function(order) { return Number(order.id) !== Number(orderId); });
         renderSharedOrders(activeOrderFilter);
         updateDashboard();
     } catch (error) {
-        alert(error.message || "Could not delete this order.");
+        showAdminMessage(error.message || "Could not delete this order.", "error");
     }
 }
 
@@ -2239,10 +2361,10 @@ displayAdminReviews = function() {
                 const card = document.createElement("article");
                 card.className = "admin-review";
                 card.innerHTML =
-                    "<h3>" + review.name + "</h3>" +
+                    "<h3>" + escapeAdminHtml(review.name) + "</h3>" +
                     "<p class='review-stars'>" + "★".repeat(Number(review.rating) || 0) + "☆".repeat(5 - (Number(review.rating) || 0)) + "</p>" +
-                    "<p><strong>Product:</strong> " + (review.product || "General feedback") + "</p>" +
-                    "<p>" + review.comment + "</p><p><small>" + (review.date || "") + "</small></p>" +
+                    "<p><strong>Product:</strong> " + escapeAdminHtml(review.product || "General feedback") + "</p>" +
+                    "<p>" + escapeAdminHtml(review.comment) + "</p><p><small>" + escapeAdminHtml(review.date || "") + "</small></p>" +
                     "<button type='button'>Delete Feedback</button>";
                 card.querySelector("button").addEventListener("click", function() { deleteReview(review.id); });
                 reviewList.appendChild(card);
@@ -2252,16 +2374,17 @@ displayAdminReviews = function() {
 }
 
 deleteReview = async function(reviewId) {
-    if (!confirm("Delete this customer feedback?")) return;
+    if (!await askAdmin({ title: "Delete this review?", body: "This can't be undone.", yes: "Delete", danger: true })) return;
     try {
         const response = await adminRequest("/api/reviews/" + reviewId, { method: "DELETE" });
         if (response) displayAdminReviews();
     } catch (error) {
-        alert(error.message || "Could not delete this feedback.");
+        showAdminMessage(error.message || "Could not delete this feedback.", "error");
     }
 }
 
 updateDashboard = function() {
+    setAdminTabBadge("tab-orders-count", sharedOrders.filter(function(order) { return (order.status || "Pending") === "Pending"; }).length);
     const report = monthlySalesReportCache;
     const counts = report.order_counts || { Pending: 0, Processing: 0, Completed: 0 };
     const values = {
@@ -2400,7 +2523,7 @@ syncSalesBalanceVisibility();
 let imageDraft = [];
 function renderImageGalleryManager() {
     const box = document.getElementById("imageGalleryManager"); if (!box) return;
-    box.innerHTML = imageDraft.length ? imageDraft.map(function(url, imageIndex) { return `<div class="image-manager-item"><img src="${url}" alt="Product image ${imageIndex + 1}"><strong>${imageIndex === 0 ? "Main image" : ""}</strong><button type="button" data-remove-image="${imageIndex}">Remove</button>${imageIndex ? `<button type="button" data-main-image="${imageIndex}">Make main</button>` : ""}</div>`; }).join("") : "<p>No images saved yet.</p>";
+    box.innerHTML = imageDraft.length ? imageDraft.map(function(url, imageIndex) { return `<div class="image-manager-item"><img src="${escapeAdminHtml(url)}" alt="Product image ${imageIndex + 1}"><strong>${imageIndex === 0 ? "Main image" : ""}</strong><button type="button" data-remove-image="${imageIndex}">Remove</button>${imageIndex ? `<button type="button" data-main-image="${imageIndex}">Make main</button>` : ""}</div>`; }).join("") : "<p>No images saved yet.</p>";
     box.querySelectorAll("[data-remove-image]").forEach(function(button) { button.addEventListener("click", function() { imageDraft.splice(Number(button.dataset.removeImage), 1); renderImageGalleryManager(); }); });
     box.querySelectorAll("[data-main-image]").forEach(function(button) { button.addEventListener("click", function() { const image = imageDraft.splice(Number(button.dataset.mainImage), 1)[0]; imageDraft.unshift(image); renderImageGalleryManager(); }); });
 }
@@ -2434,7 +2557,7 @@ if (imageForm) imageForm.addEventListener("submit", async function(event) {
         imageForm.reset();
         document.getElementById("image-section").hidden = true;
         document.body.classList.remove("image-editor-open");
-    } catch (error) { alert(error.message); }
+    } catch (error) { showAdminMessage(error.message, "error"); }
 });
 document.getElementById("cancelImageButton")?.addEventListener("click", function() {
     document.getElementById("imageForm").reset();
@@ -2465,7 +2588,7 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
 
 
 
-// Offline sales entry
+// In-shop sales entry
 (function setupOfflineSaleForm() {
     const open = document.getElementById("openOfflineSaleButton");
     const section = document.getElementById("offline-sale-section");
@@ -2483,8 +2606,8 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
     const populate = function() {
         const term = (search?.value || "").toLowerCase().trim();
         const matches = products.filter(function(product) { return !term || String(product.name || "").toLowerCase().includes(term) || String(product.id || "").includes(term); });
-        productList.innerHTML = matches.map(function(product) { return `<button type="button" class="offline-product-option" data-id="${product.id}" data-price="${Number(product.price) || 0}">${product.name} <span>— KSh ${Number(product.price || 0).toLocaleString()}</span></button>`; }).join("") || '<p class="offline-product-empty">No matching products</p>';
-        productList.querySelectorAll(".offline-product-option").forEach(function(option) { option.addEventListener("click", function() { select.innerHTML = `<option value="${option.dataset.id}">${option.textContent}</option>`; select.value = option.dataset.id; chooseButton.textContent = option.textContent; price.value = option.dataset.price; picker.hidden = true; updateTotal(); }); });
+        productList.innerHTML = matches.map(function(product) { return `<button type="button" class="offline-product-option" data-id="${escapeAdminHtml(product.id)}" data-price="${Number(product.price) || 0}">${escapeAdminHtml(product.name)} <span>— KSh ${Number(product.price || 0).toLocaleString()}</span></button>`; }).join("") || '<p class="offline-product-empty">No matching products</p>';
+        productList.querySelectorAll(".offline-product-option").forEach(function(option) { option.addEventListener("click", function() { select.innerHTML = `<option value="${escapeAdminHtml(option.dataset.id)}">${escapeAdminHtml(option.textContent)}</option>`; select.value = option.dataset.id; chooseButton.textContent = option.textContent; price.value = option.dataset.price; picker.hidden = true; updateTotal(); }); });
     };
     const updateTotal = function() { total.textContent = (Math.max(0, Number(qty.value) || 0) * Math.max(0, Number(price.value) || 0)).toLocaleString(); };
     open.addEventListener("click", function() { populate(); section.hidden = false; section.scrollIntoView({ behavior: "smooth", block: "start" }); });
@@ -2492,7 +2615,7 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
     document.getElementById("cancelOfflineSaleButton")?.addEventListener("click", function() { form.reset(); section.hidden = true; });
     document.getElementById("closeOfflineSaleTop")?.addEventListener("click", function() { form.reset(); section.hidden = true; });
     const history = document.getElementById("offlineSaleHistoryList");
-    const loadHistory = async function() { if (!history) return; try { const response = await adminRequest("/api/offline-sales"); if (!response) return; const sales = await response.json(); history.innerHTML = sales.length ? sales.map(function(sale) { return `<article class="offline-sale-history-item"><strong>Sale #${sale.id}</strong><span>${new Date(sale.created_at).toLocaleString()}</span><span>${sale.payment_method} · KSh ${Number(sale.total).toLocaleString()}</span><small>${(sale.items || []).map(function(item) { return `${item.product_name} × ${item.quantity}`; }).join(", ")}</small></article>`; }).join("") : "<p>No offline sales recorded yet.</p>"; } catch (error) { history.innerHTML = "<p>Could not load offline sales.</p>"; } };
+    const loadHistory = async function() { if (!history) return; try { const response = await adminRequest("/api/offline-sales"); if (!response) return; const sales = await response.json(); history.innerHTML = sales.length ? sales.map(function(sale) { return `<article class="offline-sale-history-item"><strong>Sale #${escapeAdminHtml(sale.id)}</strong><span>${new Date(sale.created_at).toLocaleString()}</span><span>${escapeAdminHtml(sale.payment_method)} · KSh ${Number(sale.total).toLocaleString()}</span><small>${(sale.items || []).map(function(item) { return `${escapeAdminHtml(item.product_name)} × ${escapeAdminHtml(item.quantity)}`; }).join(", ")}</small></article>`; }).join("") : "<p>No in-shop sales recorded yet.</p>"; } catch (error) { history.innerHTML = "<p>Could not load in-shop sales.</p>"; } };
     open.addEventListener("click", loadHistory);
     document.querySelector("a[href=\"#offline-history-section\"]")?.addEventListener("click", loadHistory);
     search?.addEventListener("input", populate);
@@ -2506,9 +2629,9 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
             const response = await adminRequest("/api/offline-sales", { method: "POST", body: JSON.stringify({ customerName: document.getElementById("offlineSaleCustomer").value, customerPhone: document.getElementById("offlineSaleCustomerPhone").value, notes: document.getElementById("offlineSaleNotes").value, paymentMethod: document.getElementById("offlineSalePayment").value, items: [{ productId: Number(select.value), quantity: Number(qty.value), unitPrice: Number(price.value) }] }) });
             if (!response) return;
             const sale = await response.json();
-            if (status) status.textContent = "Offline sale saved and stock updated." + (sale.items?.[0]?.shortage ? " Shortage recorded: " + sale.items[0].shortage : "");
+            if (status) status.textContent = "In-shop sale saved and stock updated." + (sale.items?.[0]?.shortage ? " Shortage recorded: " + sale.items[0].shortage : "");
             form.reset(); section.hidden = true; await loadAdminProducts();
-        } catch (error) { if (status) status.textContent = error.message || "Could not save the offline sale."; alert(error.message); } finally { if (button) button.disabled = false; }
+        } catch (error) { if (status) status.textContent = error.message || "Could not save the in-shop sale."; showAdminMessage(error.message, "error"); } finally { if (button) button.disabled = false; }
     });
 })();
 
@@ -2517,42 +2640,24 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
 
 // Manager navigation and appearance preferences
 (function setupManagerLayout() {
-    const panels = { dashboard: document.getElementById("admin-dashboard"), details: document.getElementById("dashboard-details"), inventory: document.getElementById("inventory-workspace"), reports: document.getElementById("dashboard-details"), products: document.getElementById("products-panel"), offline: document.getElementById("offline-sale-section"), offlineHistory: document.getElementById("offline-history-section"), orders: document.getElementById("orders-panel"), quotations: document.getElementById("quotations-panel"), receipts: document.getElementById("receipts-panel"), feedback: document.getElementById("feedback-inbox"), settings: document.getElementById("admin-settings") };
+    const panels = { dashboard: document.getElementById("admin-dashboard"), details: document.getElementById("dashboard-details"), inventory: document.getElementById("inventory-workspace"), reports: document.getElementById("dashboard-details"), products: document.getElementById("products-panel"), offline: document.getElementById("offline-sale-section"), offlineHistory: document.getElementById("offline-history-section"), orders: document.getElementById("orders-panel"), quotations: document.getElementById("quotations-panel"), receipts: document.getElementById("receipts-panel"), feedback: document.getElementById("feedback-inbox"), messages: document.getElementById("messages-inbox"), settings: document.getElementById("admin-settings") };
     const welcome = document.getElementById("admin-welcome");
     const extra = [document.getElementById("add-product-section"), document.getElementById("edit-section"), document.getElementById("image-section")];
     const offlineButton = document.getElementById("openOfflineSaleButton");
     const feedbackButton = document.getElementById("feedbackInboxButton");
     const show = function(view) { document.querySelectorAll("main > section").forEach(function(section) { section.hidden = true; }); Object.values(panels).forEach(function(panel) { if (panel) panel.hidden = true; }); extra.forEach(function(panel) { if (panel) panel.hidden = true; }); if (welcome) welcome.hidden = view !== "dashboard"; if (offlineButton) offlineButton.hidden = view !== "offline"; if (feedbackButton) feedbackButton.hidden = view !== "feedback"; if (view === "welcome") return; const panel = panels[view]; if (panel) { panel.hidden = false; panel.style.display = ""; } if (view === "dashboard" && panels.details) panels.details.hidden = false; if (view === "inventory" && window.renderInventory) window.renderInventory(); if (view === "orders") displayOrdersByStatus("all-orders"); document.dispatchEvent(new CustomEvent("admin:view", { detail: view })); };
+    window.showAdminView = show;
     show("dashboard");
-    document.querySelectorAll(".admin-sidebar a").forEach(function(link) { link.addEventListener("click", function(event) { event.preventDefault(); const id = link.getAttribute("href").slice(1); const view = id === "admin-dashboard" ? "dashboard" : id === "inventory-panel" ? "inventory" : id === "sales-reports" ? "reports" : id === "products-panel" ? "products" : id === "offline-history-section" ? "offlineHistory" : id === "offline-sale-section" ? "offline" : id === "orders-panel" ? "orders" : id === "quotations-panel" ? "quotations" : id === "receipts-panel" ? "receipts" : id === "feedback-inbox" ? "feedback" : "settings"; show(view); document.body.classList.add("sidebar-collapsed"); }); });
+    document.querySelectorAll(".admin-sidebar a").forEach(function(link) { link.addEventListener("click", function(event) { event.preventDefault(); const id = link.getAttribute("href").slice(1); const view = id === "admin-dashboard" ? "dashboard" : id === "inventory-panel" ? "inventory" : id === "sales-reports" ? "reports" : id === "products-panel" ? "products" : id === "offline-history-section" ? "offlineHistory" : id === "offline-sale-section" ? "offline" : id === "orders-panel" ? "orders" : id === "quotations-panel" ? "quotations" : id === "receipts-panel" ? "receipts" : id === "feedback-inbox" ? "feedback" : id === "messages-inbox" ? "messages" : "settings"; show(view); }); });
     window.openAdminPanel = function(section) { show(section === "products" ? "products" : section === "all-orders" || section === "Pending" || section === "Processing" || section === "Completed" ? "orders" : "dashboard"); };
     const saved = localStorage.getItem("rays-admin-theme") || "light"; document.body.classList.toggle("admin-dark", saved === "dark"); const radio = document.querySelector(`input[name="adminTheme"][value="${saved}"]`); if (radio) radio.checked = true;
-    document.getElementById("saveThemeButton")?.addEventListener("click", function() { const choice = document.querySelector("input[name=adminTheme]:checked")?.value || "light"; localStorage.setItem("rays-admin-theme", choice); document.body.classList.toggle("admin-dark", choice === "dark"); alert("Appearance saved."); });
+    document.getElementById("saveThemeButton")?.addEventListener("click", function() { const choice = document.querySelector("input[name=adminTheme]:checked")?.value || "light"; localStorage.setItem("rays-admin-theme", choice); document.body.classList.toggle("admin-dark", choice === "dark"); showAdminMessage("Appearance saved."); });
 })();
 
 
 
 
 
-
-
-
-(function setupSidebarToggle() {
-    const toggle = document.getElementById("sidebarToggle");
-    const sidebar = document.querySelector(".admin-sidebar");
-    if (!toggle || !sidebar) return;
-    syncAdminChrome();
-    const saved = localStorage.getItem("rays-admin-sidebar-collapsed") === "1";
-    document.body.classList.toggle("sidebar-collapsed", saved);
-    toggle.setAttribute("aria-expanded", String(!saved));
-    toggle.setAttribute("aria-label", saved ? "Show navigation" : "Hide navigation");
-    toggle.addEventListener("click", function() {
-        const collapsed = document.body.classList.toggle("sidebar-collapsed");
-        localStorage.setItem("rays-admin-sidebar-collapsed", collapsed ? "1" : "0");
-        toggle.setAttribute("aria-expanded", String(!collapsed));
-        toggle.setAttribute("aria-label", collapsed ? "Show navigation" : "Hide navigation");
-    });
-})();
 
 
 
@@ -2560,14 +2665,18 @@ if (adminProductSearch) adminProductSearch.addEventListener("input", displayAdmi
     const body = document.getElementById("inventoryTableBody");
     const search = document.getElementById("inventorySearch");
     if (!body) return;
+    let limit = ADMIN_LIST_STEP * 2;
     const render = function() {
         const term = (search?.value || "").toLowerCase().trim();
         const matches = products.filter(function(product) { return !term || String(product.name || "").toLowerCase().includes(term) || String(product.id || "").includes(term); });
-body.innerHTML = matches.map(function(product) {
+body.innerHTML = matches.slice(0, limit).map(function(product) {
             const stock = Math.max(0, Number(product.stock) || 0);
             const status = stock === 0 ? "Out of stock" : stock <= 3 ? "Low stock" : "Available";
-            return "<tr><td>" + product.name + "<small>#" + product.id + "</small></td><td>" + product.category + "</td><td><div class=\"inventory-stock-editor\"><input type=\"number\" min=\"0\" step=\"1\" value=\"" + stock + "\" class=\"inventory-stock-input\" data-stock-product-id=\"" + product.id + "\" aria-label=\"Stock for " + product.name + "\"><button type=\"button\" class=\"inventory-stock-save\" data-stock-save-id=\"" + product.id + "\">Save</button></div></td><td><span class=\"inventory-status inventory-" + status.toLowerCase().replace(/\s/g, "-") + "\">" + status + "</span></td></tr>";
+            return "<tr><td>" + escapeAdminHtml(product.name) + "<small>#" + escapeAdminHtml(product.id) + "</small></td><td>" + escapeAdminHtml(product.category) + "</td><td><div class=\"inventory-stock-editor\"><input type=\"number\" min=\"0\" step=\"1\" value=\"" + stock + "\" class=\"inventory-stock-input\" data-stock-product-id=\"" + escapeAdminHtml(product.id) + "\" aria-label=\"Stock for " + escapeAdminHtml(product.name) + "\"><button type=\"button\" class=\"inventory-stock-save\" data-stock-save-id=\"" + escapeAdminHtml(product.id) + "\">Save</button></div></td><td><span class=\"inventory-status inventory-" + status.toLowerCase().replace(/\s/g, "-") + "\">" + status + "</span></td></tr>";
         }).join("") || '<tr><td colspan="4">No matching products.</td></tr>';
+        const wrap = body.closest(".inventory-table-wrap");
+        wrap.parentElement.querySelector(".admin-show-more")?.remove();
+        if (matches.length > limit) wrap.after(showMoreButton(matches.length - limit, function() { limit += ADMIN_LIST_STEP * 2; render(); }));
     };
 body.addEventListener("click", async function(event) {
         const button = event.target.closest("[data-stock-save-id]");
@@ -2575,7 +2684,7 @@ body.addEventListener("click", async function(event) {
         const product = products.find(function(item) { return String(item.id) === String(button.dataset.stockSaveId); });
         const input = Array.from(body.querySelectorAll("[data-stock-product-id]")).find(function(item) { return String(item.dataset.stockProductId) === String(button.dataset.stockSaveId); });
         const value = Number(input && input.value);
-        if (!product || !input || !Number.isInteger(value) || value < 0) { alert("Enter a whole stock number of zero or more."); return; }
+        if (!product || !input || !Number.isInteger(value) || value < 0) { showAdminMessage("Enter a whole stock number of zero or more.", "error"); return; }
         button.disabled = true;
         button.textContent = "Saving...";
         try {
@@ -2586,12 +2695,12 @@ body.addEventListener("click", async function(event) {
             render();
             updateDashboard();
         } catch (error) {
-            alert(error.message || "Could not update stock.");
+            showAdminMessage(error.message || "Could not update stock.", "error");
             button.disabled = false;
             button.textContent = "Save";
         }
     });
-    search?.addEventListener("input", render);
+    search?.addEventListener("input", function() { limit = ADMIN_LIST_STEP * 2; render(); });
     window.renderInventory = render;
 })();
 

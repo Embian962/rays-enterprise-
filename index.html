@@ -34,26 +34,37 @@
     }
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20260921-menu-flow">
+    <!-- Laptop menu: open unless the customer collapsed it. Set before the page draws. -->
+    <script>try { if (localStorage.getItem("rays-menu-collapsed") === "1") document.documentElement.classList.add("menu-collapsed"); } catch (error) { /* storage blocked */ }</script>
+    <link rel="preload" href="/api/products?catalog=1" as="fetch" crossorigin="anonymous">
+    <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css?v=20261202-banner-6">
+    <link rel="stylesheet" href="home.css?v=20261202-banner-6">
 </head>
 
 <body>
 
-<header>
+<header class="shop-header">
+    <div class="shop-header-row">
+    <button type="button" id="customer-menu-toggle" class="customer-menu-toggle" aria-expanded="false" aria-controls="customer-sidebar" aria-label="Open menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <a href="#customer-welcome" class="shop-brand" onclick="showCustomerDashboard(event)" aria-label="Ray's Enterprise home">
     <img
         class="catalog-logo"
-        src="rays-enterprise-catalog-logo.jpg"
-        alt="Ray's Enterprise logo"
+        src="logo-120.webp"
+        width="46" height="46"
+        alt=""
     >
+    <span class="shop-brand-text">
     <h1>Ray's Enterprise</h1>
     <p>Your Home Essentials Store</p>
+    </span>
+    </a>
     <div class="customer-top-actions">
-        <button type="button" id="customer-menu-toggle" class="customer-menu-toggle" aria-expanded="false" aria-controls="customer-sidebar" aria-label="Open menu">☰</button>
-        <a href="#cart" onclick="showCart(event)">
-        <span class="cart-icon" aria-hidden="true">🛒</span> Cart (<span id="top-cart-item-count">0</span>)
+        <a href="#cart" class="shop-cart-link" onclick="showCart(event)" aria-label="Cart">
+        <svg class="icon cart-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.500l2 11h10.500l2-8H6.300M9 20h.01M17 20h.01"/></svg><span class="shop-cart-label"> Cart</span> <span class="shop-cart-count" id="top-cart-item-count">0</span>
     </a>
         <div class="account-menu-wrap">
-        <button type="button" id="customer-auth-button" class="customer-auth-button" aria-expanded="false">Account</button>
+        <button type="button" id="customer-auth-button" class="customer-auth-button" aria-expanded="false" aria-label="Account"><svg class="icon shop-account-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20.500a7.500 7.500 0 0 1 15 0"/></svg><span class="shop-account-label">Account</span></button>
         <div id="customer-account-menu" class="customer-account-menu" hidden>
             <p id="customer-account-status" class="customer-account-status">Welcome</p>
             <button type="button" id="customer-sign-in" class="account-menu-action">Sign in with Google</button>
@@ -61,6 +72,22 @@
             <button type="button" id="customer-sign-out" class="account-menu-action" hidden>Sign out</button>
         </div>
     </div>
+    </div>
+    </div>
+
+    <div class="search-box shop-header-search" role="search">
+
+            <input
+                type="search"
+                id="searchInput"
+                placeholder="Search products..."
+                autocomplete="off"
+                aria-label="Search products"
+                enterkeyhint="search"
+            >
+
+            <button type="button" id="search-submit" class="search-submit" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.500 4.500"/></svg></button>
+
     </div>
 
 </header>
@@ -73,7 +100,7 @@
 <section class="contact-bar" aria-label="Store contact information">
 
     <a href="tel:+254757598447" class="contact-item">
-        <span aria-hidden="true">&#128222;</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h3.500l1.500 5-2.200 1.600a12 12 0 0 0 5.600 5.600L16 13l5 1.500V18a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z"/></svg>
         <span><strong>Call Us</strong> 0757 598 447</span>
     </a>
 
@@ -83,17 +110,17 @@
         target="_blank"
         rel="noopener noreferrer"
     >
-        <span aria-hidden="true">&#128172;</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8.500 8 0 0 0-7.200 12.200L3.500 20.500l4.600-1.200A8.500 8 0 1 0 12 4zM8.500 12h.01M12 12h.01M15.500 12h.01"/></svg>
         <span><strong>WhatsApp Us</strong> 0757 598 447</span>
     </a>
 
     <div class="contact-item">
-        <span aria-hidden="true">&#128205;</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z"/></svg>
         <span><strong>Our Location</strong> Amona Arcade, 1st Floor, Shop 14 &amp; 15</span>
     </div>
 
     <div class="contact-item">
-        <span aria-hidden="true">&#128338;</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.500 2"/></svg>
         <span><strong>Opening Hours</strong> 8am&ndash;8pm</span>
     </div>
 
@@ -104,42 +131,27 @@
      NAVIGATION
 ========================================== -->
 
-<nav id="customer-sidebar">
+<nav id="customer-sidebar" aria-label="Shop menu">
     <button type="button" id="customer-sidebar-close" class="customer-sidebar-close" aria-label="Close menu">×</button>
 
-    <button type="button" id="customer-categories-toggle" class="customer-categories-toggle" aria-expanded="false">Categories</button>
+    <button type="button" id="customer-dashboard-toggle" class="menu-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
 
-    <a href="#products" onclick="showProducts(event)">
-        Products
-    </a>
+    <button type="button" id="customer-categories-toggle" class="menu-item" aria-expanded="true" aria-controls="sidebar-categories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Shop by category</button>
+    <div id="sidebar-categories" class="sidebar-categories"></div>
 
+    <div class="menu-divider"></div>
 
-    <a href="#my-list" onclick="showMyList(event)">
-        My List (<span id="my-list-count">0</span>)
-    </a>
+    <a href="#my-list" class="menu-item" onclick="showMyList(event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-9-9.3C2 7.2 4.3 4.5 7.2 4.5c2 0 3.7 1.1 4.8 3 1.1-1.9 2.8-3 4.8-3 2.9 0 5.2 2.7 4.2 6.2C19.500 15.400 12 20 12 20z"/></svg>My List <span class="menu-count" id="my-list-count">0</span></a>
+    <a href="#my-orders" class="menu-item" onclick="showMyOrders(event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>My Orders</a>
+    <a href="#reviews" class="menu-item" onclick="showReviews(event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900L12 16.800l-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/></svg>Reviews</a>
+    <a href="#contact" class="menu-item" onclick="showContact(event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Contact us</a>
+    <button type="button" id="theme-toggle" class="menu-item theme-toggle" aria-label="Switch to dark mode">Dark mode</button>
 
-    <a href="#checkout" onclick="showCheckout(event)">
-        Checkout
-    </a>
-
-    <a href="#my-orders" onclick="showMyOrders(event)">
-        My Orders
-    </a>
-
-    <a href="#contact" onclick="showContact(event)">
-        Contact
-    </a>
-
-    <button type="button" id="customer-dashboard-toggle" class="customer-dashboard-toggle">Dashboard</button>
-
-    <a href="#reviews" onclick="showReviews(event)">
-        Reviews
-    </a>
-
-<button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode">
-        Dark mode
-    </button>
-
+    <div class="menu-contact">
+        <a href="tel:+254757598447">0757 598 447</a>
+        <span>Amona Arcade, 1st Floor, Shop 14 &amp; 15</span>
+        <span>Open daily, 8am&ndash;8pm</span>
+    </div>
 </nav>
 
 
@@ -149,17 +161,39 @@
          WELCOME
     ========================================== -->
 
-    <section class="welcome-section" id="customer-welcome">
-        <p class="welcome-eyebrow">WELCOME TO RAY'S ENTERPRISE</p>
-        <h2>Welcome to Ray's Enterprise</h2>
-        <p>Your home essentials dashboard for convenient shopping, personal support, and local delivery.</p>
-        <div class="welcome-trust-points">
-            <span>🚚 Reliable delivery</span>
-            <a href="https://wa.me/254757598447" target="_blank" rel="noopener noreferrer">💬 Real customer support</a>
-            <span>↩ Clear returns guidance</span>
-            <a href="https://www.google.com/maps/search/?api=1&amp;query=Amona+Arcade" target="_blank" rel="noopener noreferrer">📍 Visit our store</a>
+    <section class="home-page" id="customer-welcome">
+        <div class="home-banner" id="home-banner" role="region" aria-roledescription="carousel" aria-label="Shop highlights">
+            <div class="home-banner-track" id="home-banner-track"></div>
+            <div class="home-banner-controls">
+                <button type="button" id="home-banner-pause" aria-label="Pause the banner"><svg class="icon pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><svg class="icon play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg></button>
+                <div id="home-banner-dots"></div>
+            </div>
         </div>
-        <div class="dashboard-promos"><span>✨ New home essentials added regularly</span><span>📦 Delivery arranged to suit your order</span><span>💬 Need help? Chat with our team</span></div><section class="dashboard-reviews" id="customer-public-reviews" aria-live="polite"><div class="dashboard-reviews-heading"><div><p class="welcome-eyebrow">CUSTOMER VOICES</p><h3>What customers say</h3></div><a href="#reviews" onclick="showReviews(event)">View all reviews</a></div><div class="dashboard-review-list" id="dashboard-review-list"><p class="dashboard-reviews-loading">Loading recent reviews…</p></div></section><p class="welcome-menu-hint">Open the menu to browse products, categories, your cart, and account.</p>
+
+        <div class="home-section">
+            <h3 class="home-heading">Shop by category</h3>
+            <div id="home-categories" class="home-categories"></div>
+        </div>
+
+        <div id="home-rows">
+            <div class="home-waiting" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="home-waiting" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        </div>
+
+        <ul class="home-facts">
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 10h18M7 14.500h4"/></svg><span><strong>Pay your way</strong>On delivery or by M-Pesa</span></li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.500 2"/></svg><span><strong>Open every day</strong>8am to 8pm</span></li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z"/></svg><span><strong>Visit the shop</strong><a href="https://www.google.com/maps/search/?api=1&amp;query=Amona+Arcade" target="_blank" rel="noopener noreferrer">Amona Arcade, 1st Floor, Shop 14 &amp; 15</a></span></li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8.500 8 0 0 0-7.200 12.200L3.500 20.500l4.600-1.200A8.500 8 0 1 0 12 4zM8.500 12h.01M12 12h.01M15.500 12h.01"/></svg><span><strong>Ask us anything</strong><a href="https://wa.me/254757598447" target="_blank" rel="noopener noreferrer">Chat on WhatsApp</a></span></li>
+        </ul>
+
+        <div class="home-reviews" id="customer-public-reviews">
+            <div class="home-reviews-heading">
+                <h3 class="home-heading">What customers say</h3>
+                <a href="#reviews" onclick="showReviews(event)">See all reviews</a>
+            </div>
+            <div class="review-list" id="dashboard-review-list"><p>Loading reviews&hellip;</p></div>
+        </div>
     </section>
 
 
@@ -173,78 +207,29 @@
         style="display: none;"
     >
 
-        <h2>Shop all products</h2>
+        <div class="catalog-layout">
+        <div id="category-bar" class="category-bar" role="navigation" aria-label="Product categories"></div>
 
-
-        <div class="search-box">
-
-            <input
-                type="text"
-                id="searchInput"
-                placeholder="Search products..."
-                autocomplete="off"
-            >
-
-            <button type="button" id="search-submit" class="search-submit">Search</button>
-
-        </div>
-
-
-        <div class="categories">
-
-            <button
-                type="button"
-                onclick="filterProducts('all')" data-category="all"
-            >
-                All
-            </button>
-
-            <button
-                type="button"
-                onclick="filterProducts('kitchenware')" data-category="kitchenware"
-            >
-                Kitchenware
-            </button>
-
-            <button
-                type="button"
-                onclick="filterProducts('electronics')" data-category="electronics"
-            >
-                Electronics
-            </button>
-
-            <button
-                type="button"
-                onclick="filterProducts('curtains')" data-category="curtains"
-            >
-                Curtains & Curtain Rods
-            </button>
-
-            <button
-                type="button"
-                onclick="filterProducts('bedding-and-linens')" data-category="bedding-and-linens">Bedding &amp; Linens</button>
-
-            <button
-                type="button"
-                onclick="filterProducts('carpets')" data-category="carpets"
-            >
-                Carpets
-            </button>            <button type="button" onclick="filterProducts('home-essentials')" data-category="home-essentials">Home Essentials</button>
-            <button type="button" onclick="filterProducts('bathroom')" data-category="bathroom">Bathroom</button>
-            <button type="button" onclick="filterProducts('flower-and-gardening')" data-category="flower-and-gardening">Flower and Gardening</button>
-            <button type="button" onclick="filterProducts('storage-and-organization')" data-category="storage-and-organization">Storage &amp; Organization</button>
-            <button type="button" onclick="filterProducts('cleaning-supplies')" data-category="cleaning-supplies">Cleaning Supplies</button>
-            <button type="button" onclick="filterProducts('home-decor-and-wall-decor')" data-category="home-decor-and-wall-decor">Home Decor &amp; Wall Decor</button>
-            <button type="button" onclick="filterProducts('mats-and-rugs')" data-category="mats-and-rugs">Mats &amp; Rugs</button>
-            <button type="button" onclick="filterProducts('seat-covers')" data-category="seat-covers">Seat Covers</button>
-            <button type="button" onclick="filterProducts('gifts-and-packaging')" data-category="gifts-and-packaging">Gifts &amp; Packaging</button>
-            <button type="button" onclick="filterProducts('appliances')" data-category="appliances">Appliances</button>
-
+        <div class="catalog-main">
+        <div class="catalog-toolbar">
+            <h2 id="catalog-heading"><span id="catalog-title">All products</span> <span id="catalog-count" class="catalog-count"></span></h2>
+            <label class="catalog-sort">Sort
+                <select id="catalog-sort">
+                    <option value="recommended">Recommended</option>
+                    <option value="newest">Newest</option>
+                    <option value="price-asc">Price: low to high</option>
+                    <option value="price-desc">Price: high to low</option>
+                </select>
+            </label>
         </div>
 
         <div class="products"
             id="product-container"
         ></div>
+
+        <button type="button" id="load-more-products" class="load-more-button" hidden>Load more</button>
+        </div>
+        </div>
 
     </section>
 
@@ -252,7 +237,7 @@
 
 <section id="account-page" class="account-page" hidden>
 <button type="button" id="account-back-button" class="account-back-button">← Back to shopping</button>
-<div class="account-page-content"><div class="account-brand-panel"><img src="rays-enterprise-catalog-logo.jpg" alt="Ray's Enterprise logo"><h2>Ray's Enterprise</h2><p>Your home essentials store</p></div><div class="account-login-panel"><p class="account-eyebrow">Customer account</p><h2 id="account-page-title">Welcome</h2><p id="account-page-status">Sign in to save your list and view your orders.</p><button type="button" id="account-page-sign-in" class="account-primary-action">Sign in with Google</button><button type="button" id="account-page-create" class="account-secondary-action">Create account with Google</button><button type="button" id="account-page-sign-out" class="account-secondary-action" hidden>Sign out</button></div></div>
+<div class="account-page-content"><div class="account-brand-panel"><img src="rays-enterprise-catalog-logo.jpg" alt="Ray's Enterprise logo" loading="lazy"><h2>Ray's Enterprise</h2><p>Your home essentials store</p></div><div class="account-login-panel"><p class="account-eyebrow">Customer account</p><h2 id="account-page-title">Welcome</h2><p id="account-page-status">Sign in to save your list and view your orders.</p><button type="button" id="account-page-sign-in" class="account-primary-action">Sign in with Google</button><button type="button" id="account-page-create" class="account-secondary-action">Create account with Google</button><button type="button" id="account-page-sign-out" class="account-secondary-action" hidden>Sign out</button></div></div>
 </section>
 
 <section id="my-list" class="my-list-section" style="display: none;">
@@ -278,7 +263,10 @@
     class="cart-section"
  style="display: none;">
 
-    <h2>Shopping Cart</h2>
+    <div class="page-heading">
+        <h2>Your cart</h2>
+        <button type="button" class="text-link" onclick="showProducts()">&larr; Continue shopping</button>
+    </div>
 
     <div id="cart-items">
 
@@ -295,30 +283,9 @@
     </div>
 
 
-    <div class="cart-summary">
-
-        <p>
-            Items:
-            <strong id="cart-item-count">0</strong>
-        </p>
-
-        <h3>
-            Total:
-            <span>
-                KSh
-                <span id="cart-total">0</span>
-            </span>
-        </h3>
-
-
-        <button
-            type="button"
-            id="checkout-button"
-            onclick="showCheckout()"
-        >
-            Continue to Checkout
-        </button>
-
+    <div class="cart-summary" id="cart-summary" hidden>
+        <p>Total (<span id="cart-item-count">0</span> <span id="cart-item-word">items</span>) <strong>KSh <span id="cart-total">0</span></strong></p>
+        <button type="button" id="checkout-button" onclick="showCheckout()">Checkout</button>
     </div>
 
 </section>
@@ -341,7 +308,11 @@
     </p>
 
 
-    <form id="checkoutForm">
+    <form id="checkoutForm" novalidate>
+
+        <div class="checkout-summary" id="checkout-summary" aria-live="polite"></div>
+
+        <h3 class="checkout-step-title">Your details</h3>
 
 
         <label for="customerName">
@@ -354,7 +325,9 @@
             placeholder="Enter your full name"
             autocomplete="name"
             required
+            aria-describedby="customerName-error"
         >
+        <p class="field-error" id="customerName-error" hidden></p>
 
 
         <label for="customerPhone">
@@ -364,10 +337,14 @@
         <input
             type="tel"
             id="customerPhone"
-            placeholder="e.g. 0712345678"
+            placeholder="e.g. 0712 345 678"
             autocomplete="tel"
+            inputmode="tel"
             required
+            aria-describedby="customerPhone-hint customerPhone-error"
         >
+        <p class="field-hint" id="customerPhone-hint">We'll call this number to confirm your delivery.</p>
+        <p class="field-error" id="customerPhone-error" hidden></p>
 
 
         <label for="customerLocation">
@@ -377,10 +354,12 @@
         <input
             type="text"
             id="customerLocation"
-            placeholder="Enter delivery location"
+            placeholder="e.g. Kilimani, Argwings Kodhek Rd, Apartment 4B"
             autocomplete="street-address"
             required
+            aria-describedby="customerLocation-error"
         >
+        <p class="field-error" id="customerLocation-error" hidden></p>
 
 
         <label for="customerNotes">
@@ -478,17 +457,15 @@
                 <p>
                     <strong>Paybill Number:</strong>
 
-                    <span id="mpesa-paybill">
-                        522533
-                    </span>
+                    <span id="mpesa-paybill">522533</span>
+                    <button type="button" class="copy-button" data-copy-target="mpesa-paybill">Copy</button>
                 </p>
 
                 <p>
                     <strong>Account Number:</strong>
 
-                    <span id="mpesa-account">
-                        8061372
-                    </span>
+                    <span id="mpesa-account">8061372</span>
+                    <button type="button" class="copy-button" data-copy-target="mpesa-account">Copy</button>
                 </p>
 
                 <p>
@@ -503,23 +480,19 @@
             </div>
 
 
-            <p class="payment-note">
-                After making the payment, confirm your payment below.
-            </p>
-
-
-            <label class="payment-confirmation">
-
-                <input
-                    type="checkbox"
-                    id="paymentMade"
-                >
-
-                <span>
-                    I have made the M-Pesa payment.
-                </span>
-
-            </label>
+            <label for="mpesaCode" class="mpesa-code-label">M-Pesa confirmation code</label>
+            <input
+                type="text"
+                id="mpesaCode"
+                maxlength="10"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="e.g. SLK4H7Q2XZ"
+                aria-describedby="mpesaCode-hint mpesaCode-error"
+            >
+            <p class="field-hint" id="mpesaCode-hint">The 10-character code at the start of your M-Pesa SMS. We check it before sending your order.</p>
+            <p class="field-error" id="mpesaCode-error" hidden></p>
 
         </div>
 
@@ -660,6 +633,16 @@
         </div>
 
 
+        <div class="confirmation-next-steps">
+            <h3>What happens next</h3>
+            <ol>
+                <li>We'll call you on <strong id="confirmation-call-phone">your number</strong> to confirm your order and delivery.</li>
+                <li id="confirmation-payment-step">You pay when your order is delivered.</li>
+                <li>Questions? Chat with us on WhatsApp and mention your order number.</li>
+            </ol>
+            <a id="confirmation-whatsapp" class="confirmation-whatsapp" href="https://wa.me/254757598447" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8.500 8 0 0 0-7.200 12.200L3.500 20.500l4.600-1.200A8.500 8 0 1 0 12 4zM8.500 12h.01M12 12h.01M15.500 12h.01"/></svg> WhatsApp us about this order</a>
+        </div>
+
         <div class="confirmation-total-box">
 
             <span>
@@ -737,11 +720,12 @@
 ========================================== -->
 
 <section id="reviews" class="reviews-section">
-
     <div class="reviews-content">
+        <h2>Customer reviews</h2>
+        <div id="all-reviews" class="review-list"><p>Loading reviews&hellip;</p></div>
         <details class="review-tab">
             <summary>
-                <span>Share Your Experience</span>
+                <span>Write a review</span>
                 <small>Your feedback helps Ray's Enterprise serve you better.</small>
             </summary>
 
@@ -796,7 +780,9 @@
 
         <form id="contactForm" class="contact-form">
             <label for="contactName">Your Name</label>
-            <input id="contactName" type="text" required>
+            <input id="contactName" type="text" autocomplete="name" required>
+            <label for="contactPhone">Your phone number <span class="optional-label">(optional)</span></label>
+            <input id="contactPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="e.g. 0712 345 678">
 
             <label for="contactMessage">How can we help?</label>
             <textarea id="contactMessage" required placeholder="Write your message..."></textarea>
@@ -826,15 +812,15 @@
         <h3>Get in touch</h3>
         <p><a href="tel:+254757598447">0757 598 447</a></p>
         <p><a href="https://wa.me/254757598447" target="_blank" rel="noopener noreferrer">Chat on WhatsApp</a></p>
-        <p><a href="admin.html">Admin portal</a></p>
+        
     </div>
     <p class="footer-copyright">&copy; 2026 Ray's Enterprise. All rights reserved.</p>
 </footer>
 
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="api-config.js?v=20260915-auth-fix"></script>
-<script src="checkout-script.js?v=20261009-checkout-live-stock"></script>
+<script src="checkout-script.js?v=20261202-banner-6"></script>
+<script src="home.js?v=20261202-banner-6"></script>
 
 </body>
 

@@ -18,7 +18,7 @@
     };
     const openPrintWindow = function() {
         const printWindow = window.open("", "_blank");
-        if (!printWindow) alert("Allow pop-ups for this site to print or save the document as PDF.");
+        if (!printWindow) showAdminMessage("Allow pop-ups for this site to print or save the document as PDF.", "error");
         return printWindow;
     };
     const printableHtml = function(kind, number, store, customer, provider, items, total, extra) {
@@ -91,7 +91,7 @@
                 [
                     `Orders placed: ${doc.report.orderCount} (pending ${doc.report.pending}, processing ${doc.report.processing}, completed ${doc.report.completed}, other ${doc.report.other}).`,
                     `Completed online orders: ${doc.report.completedOnlineOrders}; online sales: ${money(doc.report.onlineSales)}.`,
-                    `Offline sales: ${doc.report.offlineSaleCount}; offline sales total: ${money(doc.report.offlineSales)}.`,
+                    `In-shop sales: ${doc.report.offlineSaleCount}; in-shop sales total: ${money(doc.report.offlineSales)}.`,
                     `Total recorded sales: ${money(doc.report.totalSales)}.`
                 ].forEach(function(summary) { pdfWrap(summary, 88).forEach(function(part) { text(46, y, part, 9, false); y -= 13; }); });
                 y -= 7;

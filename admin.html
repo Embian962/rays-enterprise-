@@ -17,7 +17,7 @@
 
     <link
         rel="stylesheet"
-        href="admin.css?v=20261116-monthly-sales-reports"
+        href="admin.css?v=20261202-admin-ui-6"
     >
 
 </head>
@@ -61,11 +61,17 @@
 </section>
 
 
-<button type="button" id="sidebarToggle" class="sidebar-toggle" aria-label="Hide navigation" aria-expanded="true">⋮</button>
-<aside class="admin-sidebar" aria-label="Admin navigation"><div class="sidebar-brand">Rays Enterprise</div><nav><a href="#admin-dashboard">Dashboard</a><a href="#products-panel">Products</a><a href="#offline-sale-section">Make New Sale</a><a href="#offline-history-section">Offline Sales History</a><a href="#orders-panel">Online Orders</a><a href="#quotations-panel">Quotations</a><a href="#receipts-panel">Receipts</a><a href="#sales-reports">Sales Reports</a><a href="#inventory-panel">Inventory</a><a href="#feedback-inbox">Customers</a><a href="#feedback-inbox">Feedback</a><a href="#admin-settings">Settings</a></nav></aside>
+<aside class="admin-sidebar" aria-label="Admin navigation"><div class="sidebar-brand">Ray's Enterprise</div><nav><a href="#admin-dashboard" data-view="dashboard">Home</a><a href="#orders-panel" data-view="orders">Online orders</a><a href="#offline-sale-section" data-view="offline">New in-shop sale</a><a href="#offline-history-section" data-view="offlineHistory">In-shop sales</a><a href="#products-panel" data-view="products">Products</a><a href="#inventory-panel" data-view="inventory">Stock</a><a href="#messages-inbox" data-view="messages">Messages <span id="messages-unread-count" class="nav-count" hidden></span></a><a href="#feedback-inbox" data-view="feedback">Reviews</a><a href="#quotations-panel" data-view="quotations">Quotations</a><a href="#receipts-panel" data-view="receipts">Receipts</a><a href="#sales-reports" data-view="reports">Sales reports</a><a href="#admin-settings" data-view="settings">Settings</a></nav></aside>
+<div id="admin-more-backdrop" class="admin-more-backdrop"></div>
+<nav id="admin-tabbar" class="admin-tabbar" aria-label="Main admin pages">
+    <button type="button" data-view="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+    <button type="button" data-view="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Orders<span id="tab-orders-count" class="nav-count" hidden></span></button>
+    <button type="button" data-view="offline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Sell</button>
+    <button type="button" data-view="products"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>Products</button>
+    <button type="button" id="admin-more-button" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More<span id="tab-messages-count" class="nav-count" hidden></span></button>
+</nav>
 
 <main>
-        <section class="admin-welcome" id="admin-welcome"><img src="rays-enterprise-logo-new.jpg" alt="Rays Enterprise logo"><h2>Welcome back, Manager</h2><p>Select a section from the sidebar to get started.</p></section>
 
 
         <!-- =========================
@@ -189,7 +195,7 @@
                 <!-- OFFLINE SALES -->
 
                 <div class="dashboard-card sales-summary-card">
-                    <h3>Offline Sales</h3>
+                    <h3>In-shop Sales</h3>
                     <p>KSh <span id="offline-sales-total">0</span></p>
                 </div>
 
@@ -230,9 +236,9 @@
 
 
         <section class="dashboard-detail-grid" id="dashboard-details">
-            <article class="dashboard-detail-card"><h3>Sales overview</h3><div class="sales-overview-bars"><span style="height:35%"></span><span style="height:58%"></span><span style="height:44%"></span><span style="height:78%"></span><span style="height:64%"></span><span style="height:88%"></span><span style="height:72%"></span></div><p>Online and offline sales performance</p></article>
+            <article class="dashboard-detail-card"><h3>Sales overview</h3><div class="sales-overview-bars"><span style="height:35%"></span><span style="height:58%"></span><span style="height:44%"></span><span style="height:78%"></span><span style="height:64%"></span><span style="height:88%"></span><span style="height:72%"></span></div><p>Online and in-shop sales</p></article>
             <article class="dashboard-detail-card" id="inventory-panel"><h3>Low-stock products</h3><div id="low-stock-list"><p>Stock alerts will appear here.</p></div></article>
-            <article class="dashboard-detail-card" id="sales-reports"><h3>Recent online/offline sales</h3><div id="recent-sales-list"><p>Recent activity will appear here.</p></div><div class="monthly-report-controls"><h4>Monthly Sales Report</h4><label for="salesReportMonth">Report month</label><input id="salesReportMonth" type="month"><button id="saveMonthlySalesReport" type="button">Save Monthly Report PDF</button><p id="salesReportStatus" role="status" aria-live="polite"></p></div></article>
+            <article class="dashboard-detail-card" id="sales-reports"><h3>Recent sales</h3><div id="recent-sales-list"><p>Recent activity will appear here.</p></div><div class="monthly-report-controls"><h4>Monthly Sales Report</h4><label for="salesReportMonth">Report month</label><input id="salesReportMonth" type="month"><button id="saveMonthlySalesReport" type="button">Save Monthly Report PDF</button><p id="salesReportStatus" role="status" aria-live="polite"></p></div></article>
         </section>
         <section class="admin-section inventory-workspace" id="inventory-workspace" hidden>
             <h2>Inventory</h2>
@@ -241,10 +247,10 @@
             <div class="inventory-table-wrap"><table class="inventory-table"><thead><tr><th>Product</th><th>Category</th><th>Stock / Update</th><th>Status</th></tr></thead><tbody id="inventoryTableBody"></tbody></table></div>
         </section>
         <!-- OFFLINE SALES -->
-        <button type="button" id="openOfflineSaleButton" class="admin-primary-action">Record Offline Sale</button>
+        <button type="button" id="openOfflineSaleButton" class="admin-primary-action">Record In-shop Sale</button>
         <section class="admin-section offline-sale-panel" id="offline-sale-section" hidden>
-            <button type="button" id="closeOfflineSaleTop" class="panel-close-button" aria-label="Close offline sale">×</button>
-            <h2>Make New Sale</h2>
+            <button type="button" id="closeOfflineSaleTop" class="panel-close-button" aria-label="Close in-shop sale">×</button>
+            <h2>New in-shop sale</h2>
             <form id="offlineSaleForm">
                 <label for="chooseProductButton">Product</label><button type="button" id="chooseProductButton" class="choose-product-button">Choose a product</button><div id="offlineProductPicker" class="offline-product-picker" hidden><div id="offlineProductList" class="offline-product-list"></div><label for="offlineSaleSearch">Search products</label><input type="search" id="offlineSaleSearch" placeholder="Search by product name or ID" autocomplete="off"></div><select id="offlineSaleProduct" hidden></select>
                 <label for="offlineSaleQuantity">Quantity sold</label><input type="number" id="offlineSaleQuantity" min="1" value="1" required>
@@ -254,12 +260,12 @@
                 <label for="offlineSaleCustomerPhone">Customer phone (optional)</label><input type="tel" id="offlineSaleCustomerPhone" autocomplete="tel">
                 <label for="offlineSaleNotes">Notes (optional)</label><textarea id="offlineSaleNotes" rows="2"></textarea>
                 <p><strong>Total: KSh <span id="offlineSaleTotal">0</span></strong></p><p id="offlineSaleStatus" class="offline-sale-status" aria-live="polite"></p>
-                <div class="product-form-actions"><button type="submit">Save Offline Sale</button><button type="button" id="cancelOfflineSaleButton">Cancel</button></div>
+                <div class="product-form-actions"><button type="submit">Save In-shop Sale</button><button type="button" id="cancelOfflineSaleButton">Cancel</button></div>
             </form>
         </section>
 
         <section class="admin-section" id="offline-history-section" hidden>
-            <div class="offline-sales-history"><h3>Offline Sales History</h3><div id="offlineSaleHistoryList"><p>Open this tab to load saved sales.</p></div></div>
+            <div class="offline-sales-history"><h3>In-shop sales</h3><div id="offlineSaleHistoryList"><p>Open this tab to load saved sales.</p></div></div>
         </section>
 
         <!-- =========================
@@ -423,12 +429,6 @@
                     Your Products
                 </h2>
                 <button type="button" id="openProductFormButton" class="open-product-form-button">Add Product</button>
-            </div>
-
-            <div class="product-image-migration">
-                <p>Move existing product photos out of the catalog data so customers download smaller product lists.</p>
-                <button type="button" id="migrateProductImagesButton">Move existing photos to Storage</button>
-                <p id="productImageMigrationStatus" role="status" aria-live="polite"></p>
             </div>
 
 
@@ -635,6 +635,14 @@
              CUSTOMER FEEDBACK
         ========================== -->
 
+        <section class="admin-reviews admin-messages" id="messages-inbox" hidden>
+            <div class="feedback-inbox-heading">
+                <h2>Customer messages</h2>
+            </div>
+            <p class="admin-messages-intro">Messages customers send from the shop's Contact page. Reply by WhatsApp or phone.</p>
+            <div id="messages-list"></div>
+        </section>
+
         <section class="admin-reviews" id="feedback-inbox" hidden>
 
             <div class="feedback-inbox-heading">
@@ -686,7 +694,7 @@
 
         <section class="admin-section admin-documents-panel" id="receipts-panel" hidden>
             <h2>Receipts</h2>
-            <p>Create receipts from recorded offline sales or completed online orders.</p>
+            <p>Create receipts from recorded in-shop sales or completed online orders.</p>
             <label class="receipt-provider-field">Service provider<input id="receiptServiceProvider" maxlength="200" required></label>
             <p id="receiptStatus" class="document-status" role="status" aria-live="polite"></p>
             <div class="document-history"><h3>Sales available for receipt</h3><div id="receiptSources"><p>Sales will appear here.</p></div></div>
@@ -708,6 +716,12 @@
                 <p id="storeProfileStatus" class="document-status" role="status" aria-live="polite"></p>
                 <button type="submit">Save store details</button>
             </form>
+            <details class="admin-advanced">
+                <summary>Photo storage (for setup)</summary>
+                <p>Moves older photos out of the database so the shop loads faster. Every photo is kept. Make a backup first.</p>
+                <button type="button" id="migrateProductImagesButton">Move older photos</button>
+                <p id="productImageMigrationStatus" role="status" aria-live="polite"></p>
+            </details>
         </section>
 </main>
 
@@ -718,10 +732,11 @@
     ========================== -->
 
     <script src="api-config.js"></script>
-    <script src="admin.js?v=20261202-lighter-orders"></script>
-    <script src="admin-editor.js?v=20261110-admin-documents"></script>
-    <script src="admin-login.js?v=20261110-admin-documents"></script>
-    <script src="admin-documents.js?v=20261116-monthly-sales-reports"></script>
+    <script src="admin-ui.js?v=20261202-admin-ui-6"></script>
+    <script src="admin.js?v=20261202-admin-ui-6"></script>
+    <script src="admin-editor.js?v=20261202-admin-ui-6"></script>
+    <script src="admin-login.js?v=20261202-admin-ui-6"></script>
+    <script src="admin-documents.js?v=20261202-admin-ui-6"></script>
 
 
 </body>
@@ -729,7 +744,7 @@
 </html>
 
 <script src="admin-access.js"></script>
-<script src="admin-pwa.js?v=20261116-monthly-sales-reports"></script>
+<script src="admin-pwa.js?v=20261202-admin-ui-6"></script>
 
 
 

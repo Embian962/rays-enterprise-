@@ -44,6 +44,7 @@ const ensureProductSchema = async () => {
       ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
       ADD COLUMN IF NOT EXISTS colors JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS image TEXT,
+      ADD COLUMN IF NOT EXISTS image_url TEXT,
       ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS sale_price NUMERIC(12, 2),
@@ -73,6 +74,8 @@ const ensureSharedDataSchema = async () => {
   `);
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_returned BOOLEAN NOT NULL DEFAULT FALSE");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_request_id TEXT");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS orders_client_request_id_unique ON orders (client_request_id) WHERE client_request_id IS NOT NULL");
   await pool.query(`
@@ -96,6 +99,7 @@ const ensureSharedDataSchema = async () => {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+    await pool.query("ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS customer_phone TEXT");
   await pool.query("CREATE INDEX IF NOT EXISTS orders_created_at_index ON orders (created_at DESC)");
   await pool.query("CREATE SEQUENCE IF NOT EXISTS customer_order_number_seq START WITH 1");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_number BIGINT");
@@ -175,19 +179,17 @@ const ensureSharedDataSchema = async () => {
 };
 const allowedOrigins = new Set([
   ...(process.env.FRONTEND_ORIGIN || "").split(",").map(origin => origin.trim()).filter(Boolean),
+  "https://rays-enterprise-sw87.vercel.app",
   "http://localhost:5500",
   "http://127.0.0.1:5500"
 ]);
-// Allow CORS including Authorization header so the live storefront can
-// call the API directly. This is permissive — if you prefer tighter
-// restrictions, set `FRONTEND_ORIGIN` in the environment to the exact
-// origin(s) and restore the previous check.
+// The live storefront reaches the API through Vercel's /api proxy (same
+// origin), so CORS only matters for direct browser calls. Only the shop's own
+// sites may read API responses directly; other websites get no CORS headers.
+// Add extra sites to FRONTEND_ORIGIN (comma-separated) if needed.
 app.use(cors({
   origin(origin, callback) {
-    // Allow requests without an Origin (server-to-server), or allow any
-    // origin so the deployed storefront can reach the API. If you need to
-    // restrict origins, replace `true` with a check against `allowedOrigins`.
-    callback(null, true);
+    callback(null, !origin || allowedOrigins.has(origin));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key", "X-Admin-Token"],
@@ -226,7 +228,7 @@ const lightOrderProducts = `(
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(orders.products) = 'array' THEN orders.products ELSE '[]'::jsonb END) WITH ORDINALITY AS items(item, position)
 ) AS products`;
 const ORDER_FIELDS = `id, order_number, customer_name, customer_email, customer_phone, customer_location, customer_notes, total,
-  payment_method, payment_status, status, created_at, completed_at, ${lightOrderProducts}`;
+  payment_method, payment_status, payment_reference, status, created_at, completed_at, ${lightOrderProducts}`;
 const serializeOrderProducts = products => (Array.isArray(products) ? products : []).map(product => {
   const id = encodeURIComponent(product.id || product.productId || "");
   const imagePath = index => id ? `/api/products/${id}/images/${index}` : "";
@@ -250,6 +252,7 @@ const serializeOrder = order => ({
   total: Number(order.total),
   paymentMethod: order.payment_method,
   paymentStatus: order.payment_status,
+  paymentReference: order.payment_reference || "",
   status: order.status,
   date: formatBusinessDate(order.created_at),
   createdAt: order.created_at,
@@ -334,7 +337,38 @@ app.get("/health", asyncRoute(async (_req, res) => {
   res.json({ ok: true });
 }));
 
+// Slow down password guessing. Failed sign-ins are counted per client and in
+// total; once either limit is reached, sign-in is refused until the window ends.
+// The per-client key uses the forwarded address, which a determined attacker
+// can vary, so the overall limit is the backstop.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES_PER_CLIENT = 5;
+const LOGIN_MAX_FAILURES_TOTAL = 50;
+const loginFailures = new Map();
+const loginClientKey = req => String(req.get("x-forwarded-for") || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+const recentFailures = key => {
+  const now = Date.now();
+  const times = (loginFailures.get(key) || []).filter(time => now - time < LOGIN_WINDOW_MS);
+  if (times.length) loginFailures.set(key, times); else loginFailures.delete(key);
+  return times;
+};
+const loginBlockedFor = req => {
+  const limits = [[loginClientKey(req), LOGIN_MAX_FAILURES_PER_CLIENT], ["*", LOGIN_MAX_FAILURES_TOTAL]];
+  for (const [key, max] of limits) {
+    const times = recentFailures(key);
+    if (times.length >= max) return Math.ceil((times[0] + LOGIN_WINDOW_MS - Date.now()) / 60000);
+  }
+  return 0;
+};
+const recordLoginFailure = req => {
+  for (const key of [loginClientKey(req), "*"]) loginFailures.set(key, [...recentFailures(key), Date.now()]);
+};
+
 app.post("/api/admin/login", (req, res) => {
+  const waitMinutes = loginBlockedFor(req);
+  if (waitMinutes) {
+    return res.status(429).json({ error: `Too many wrong sign-in attempts. Please wait ${waitMinutes} minute${waitMinutes === 1 ? "" : "s"} and try again.` });
+  }
   const { username, password } = req.body || {};
   const suppliedUsername = String(username || "").trim();
   // Treat passwords as exact strings; whitespace may be intentional.
@@ -361,9 +395,11 @@ app.post("/api/admin/login", (req, res) => {
         passwordMatches
       });
     }
+    recordLoginFailure(req);
     return res.status(401).json({ error: "Incorrect username or password." });
   }
 
+  loginFailures.delete(loginClientKey(req));
   res.json({ token: createAdminToken(), expiresIn: 60 * 60 * 8 });
 });
 
@@ -915,29 +951,82 @@ app.get("/api/admin/sales-report", isAdmin, asyncRoute(async (req, res) => {
   });
 }));
 
+// Prices, names, totals and payment status are decided here from the database.
+// Anything the browser sends for them is ignored, so a customer cannot change
+// the price of an item or mark their own order as paid.
+const ORDER_PAYMENT_METHODS = new Set(["Pay on Delivery", "Pay on Order"]);
+const cleanOrderText = (value, maxLength) => String(value ?? "").trim().slice(0, maxLength);
+const orderItemImage = product => {
+  const stored = [product.image, product.image_url, ...(Array.isArray(product.images) ? product.images : [])]
+    .find(value => typeof value === "string" && value.trim());
+  if (!stored) return "";
+  return stored.startsWith("data:") ? `/api/products/${encodeURIComponent(product.id)}/images/0` : stored;
+};
+
 app.post("/api/orders", asyncRoute(async (req, res) => {
-  const { customerName, customerEmail = "", customerPhone, customerLocation, customerNotes = "", products, total, paymentMethod, paymentStatus = "Pending", clientRequestId } = req.body;
+  const { customerName, customerEmail = "", customerPhone, customerLocation, customerNotes = "", products, paymentMethod, mpesaCode = "", clientRequestId } = req.body || {};
   if (!Array.isArray(products) || !products.length) return res.status(400).json({ error: "An order requires at least one product." });
-  const requestId = String(clientRequestId || "").trim() || null;
+  if (products.length > 100) return res.status(400).json({ error: "An order can have at most 100 items." });
+  const name = cleanOrderText(customerName, 120);
+  const location = cleanOrderText(customerLocation, 300);
+  // Kenyan mobile numbers (07xx / 01xx, optionally +254), stored as 07xxxxxxxx.
+  const phoneMatch = String(customerPhone || "").replace(/[\s().-]/g, "").match(/^(?:\+?254|0)?([17]\d{8})$/);
+  const phone = phoneMatch ? "0" + phoneMatch[1] : "";
+  if (!name || !location) return res.status(400).json({ error: "Please enter your name, phone number and delivery location." });
+  if (!phone) return res.status(400).json({ error: "Please enter a valid Kenyan phone number, e.g. 0712 345 678." });
+  const method = ORDER_PAYMENT_METHODS.has(paymentMethod) ? paymentMethod : "Pay on Delivery";
+  // M-Pesa payments are confirmed by the owner in the admin panel.
+  const paymentStatus = method === "Pay on Order" ? "Awaiting confirmation" : "Pay on Delivery";
+  const paymentReference = method === "Pay on Order" ? String(mpesaCode || "").toUpperCase().replace(/\s+/g, "") : "";
+  if (method === "Pay on Order" && !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(paymentReference)) {
+    return res.status(400).json({ error: "Please enter the 10-character code from your M-Pesa SMS." });
+  }
+  const requestedItems = [];
+  for (const item of products) {
+    const productId = Number(item?.id);
+    const quantity = Number(item?.quantity);
+    if (!Number.isSafeInteger(productId) || productId <= 0 || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
+      return res.status(400).json({ error: "One of the items in your cart is not valid. Please refresh the page and try again." });
+    }
+    requestedItems.push({ productId, quantity, color: cleanOrderText(item.color, 60) });
+  }
+
+  const requestId = cleanOrderText(clientRequestId, 100) || null;
   if (requestId) {
     const { rows } = await pool.query("SELECT * FROM orders WHERE client_request_id=$1", [requestId]);
     if (rows[0]) return res.json(serializeOrder(rows[0]));
   }
-  const duplicate = await pool.query(
-    "SELECT * FROM orders WHERE customer_phone=$1 AND total=$2 AND products=$3::jsonb AND created_at > NOW() - INTERVAL '10 minutes' ORDER BY created_at DESC LIMIT 1",
-    [String(customerPhone || "").trim(), total, JSON.stringify(products)]
-  );
-  if (duplicate.rows[0]) return res.json(serializeOrder(duplicate.rows[0]));
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (const item of products) {
-      const update = await client.query("UPDATE products SET stock = stock - $1, updated_at=NOW() WHERE id=$2 AND stock >= $1 RETURNING id", [item.quantity, item.id]);
-      if (!update.rowCount) throw new Error(`Insufficient stock for product ${item.id}.`);
+    const orderItems = [];
+    for (const item of requestedItems) {
+      const { rows } = await client.query("SELECT id, name, price, stock, image, image_url, images FROM products WHERE id=$1 FOR UPDATE", [item.productId]);
+      const product = rows[0];
+      if (!product) throw Object.assign(new Error("One of the items in your cart is no longer available. Please refresh the page."), { status: 409 });
+      if (!(Number(product.price) > 0)) {
+        throw Object.assign(new Error(`"${product.name}" doesn't have a price yet. Please ask us on WhatsApp.`), { status: 409 });
+      }
+      if (Number(product.stock) < item.quantity) {
+        throw Object.assign(new Error(`Sorry, only ${Number(product.stock)} of "${product.name}" left in stock.`), { status: 409 });
+      }
+      await client.query("UPDATE products SET stock = stock - $1, updated_at=NOW() WHERE id=$2", [item.quantity, product.id]);
+      orderItems.push({ id: Number(product.id), name: product.name, image: orderItemImage(product), color: item.color, price: Number(product.price), quantity: item.quantity });
     }
+    const total = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+    const duplicate = await client.query(
+      "SELECT * FROM orders WHERE customer_phone=$1 AND total=$2 AND products=$3::jsonb AND created_at > NOW() - INTERVAL '10 minutes' ORDER BY created_at DESC LIMIT 1",
+      [phone, total, JSON.stringify(orderItems)]
+    );
+    if (duplicate.rows[0]) {
+      await client.query("ROLLBACK");
+      return res.json(serializeOrder(duplicate.rows[0]));
+    }
+
     const { rows } = await client.query(
-      "INSERT INTO orders (customer_name, customer_email, customer_phone, customer_location, customer_notes, products, total, payment_method, payment_status, client_request_id, order_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nextval('customer_order_number_seq')) RETURNING *",
-      [customerName, String(customerEmail || "").trim().toLowerCase() || null, customerPhone, customerLocation, customerNotes, JSON.stringify(products), total, paymentMethod, paymentStatus, requestId]
+      "INSERT INTO orders (customer_name, customer_email, customer_phone, customer_location, customer_notes, products, total, payment_method, payment_status, payment_reference, client_request_id, order_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,nextval('customer_order_number_seq')) RETURNING *",
+      [name, cleanOrderText(customerEmail, 200).toLowerCase() || null, phone, location, cleanOrderText(customerNotes, 1000), JSON.stringify(orderItems), total, method, paymentStatus, paymentReference || null, requestId]
     );
     await client.query("COMMIT");
     res.status(201).json(serializeOrder(rows[0]));
@@ -947,26 +1036,62 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
       const { rows } = await pool.query("SELECT * FROM orders WHERE client_request_id=$1", [requestId]);
       if (rows[0]) return res.json(serializeOrder(rows[0]));
     }
-    res.status(409).json({ error: error.message });
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    throw error;
   } finally {
     client.release();
   }
 }));
 
-app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
-  const { status, paymentStatus } = req.body;
-  const { rows } = await pool.query(
-    "UPDATE orders SET status=COALESCE($1,status), payment_status=COALESCE($2,payment_status), completed_at=CASE WHEN $1 = 'Completed' THEN COALESCE(completed_at, NOW()) WHEN $1 IS NOT NULL AND $1 <> 'Completed' THEN NULL ELSE completed_at END WHERE id=$3 RETURNING *",
-    [status, paymentStatus, req.params.id]
-  );
-  if (!rows[0]) return res.status(404).json({ error: "Order not found." });
-  res.json(serializeOrder(rows[0]));
-}));
+// Put an order's items back in stock, at most once per order (stock_returned).
+const returnOrderStock = async (client, orderId) => {
+  const { rows } = await client.query("SELECT products, stock_returned FROM orders WHERE id=$1 FOR UPDATE", [orderId]);
+  const order = rows[0];
+  if (!order || order.stock_returned) return;
+  for (const item of Array.isArray(order.products) ? order.products : []) {
+    const quantity = Math.floor(Number(item.quantity));
+    if (Number.isSafeInteger(Number(item.id)) && quantity > 0) {
+      await client.query("UPDATE products SET stock = stock + $1, updated_at=NOW() WHERE id=$2", [quantity, Number(item.id)]);
+    }
+  }
+  await client.query("UPDATE orders SET stock_returned=TRUE WHERE id=$1", [orderId]);
+};
 
+app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
+  const { status, paymentStatus, restock = false } = req.body;
+  const client = await pool.connect();
+  try {
+  await client.query("BEGIN");
+  if (restock === true && status === "Cancelled") await returnOrderStock(client, req.params.id);
+  const { rows } = await client.query(
+    "UPDATE orders SET status=COALESCE($1,status), payment_status=COALESCE($2,payment_status), completed_at=CASE WHEN $1 = 'Completed' THEN COALESCE(completed_at, NOW()) WHEN $1 IS NOT NULL AND $1 <> 'Completed' THEN NULL ELSE completed_at END WHERE id=$3 RETURNING *",
+        [status, paymentStatus, req.params.id]
+  );
+  if (!rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Order not found." }); }
+  await client.query("COMMIT");
+  res.json(serializeOrder(rows[0]));
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
 app.delete("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
-  const result = await pool.query("DELETE FROM orders WHERE id=$1", [req.params.id]);
-  if (!result.rowCount) return res.status(404).json({ error: "Order not found." });
-  res.status(204).end();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (String(req.query.restock || "") === "1") await returnOrderStock(client, req.params.id);
+    const result = await client.query("DELETE FROM orders WHERE id=$1", [req.params.id]);
+    if (!result.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Order not found." }); }
+    await client.query("COMMIT");
+    res.status(204).end();
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }));
 
 app.get("/api/receipts", isAdmin, asyncRoute(async (_req, res) => {
@@ -1061,8 +1186,14 @@ app.get("/api/contact-messages", isAdmin, asyncRoute(async (_req, res) => {
 }));
 
 app.post("/api/contact-messages", asyncRoute(async (req, res) => {
-  const { customerName, message } = req.body;
-  const { rows } = await pool.query("INSERT INTO contact_messages (customer_name, message) VALUES ($1,$2) RETURNING *", [customerName, message]);
+  const { customerName, customerPhone = "", message } = req.body || {};
+  const name = String(customerName || "").trim().slice(0, 120);
+  const text = String(message || "").trim().slice(0, 2000);
+  if (!name || !text) return res.status(400).json({ error: "Please enter your name and message." });
+  const { rows } = await pool.query(
+    "INSERT INTO contact_messages (customer_name, customer_phone, message) VALUES ($1,$2,$3) RETURNING *",
+    [name, String(customerPhone || "").trim().slice(0, 30) || null, text]
+  );
   res.status(201).json(rows[0]);
 }));
 
