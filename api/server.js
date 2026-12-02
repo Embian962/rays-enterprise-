@@ -358,6 +358,19 @@ const isInlineImageReference = value => typeof value === "string" && value.start
 const isDataImage = value => typeof value === "string" && value.startsWith("data:");
 const hasInlineProductImages = "COALESCE(image, '') LIKE 'data:%' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END) AS image_value(value) WHERE image_value.value LIKE 'data:%')";
 
+// The catalogue gives embedded photos out as links (/api/products/:id/images/:n).
+// When a save sends such a link back it means "keep that photo", so it is turned
+// back into the stored photo. Storing the link itself would destroy the photo.
+const PRODUCT_IMAGE_LINK = /^(?:https?:\/\/[^/]+)?\/api\/products\/([^/?#]+)\/images\/(\d+)(?:[?#].*)?$/i;
+const isProductImageLink = value => typeof value === "string" && PRODUCT_IMAGE_LINK.test(value);
+const keepStoredPhotos = (sentImages, storedImages, productId) => sentImages
+  .map(value => {
+    const link = typeof value === "string" ? value.match(PRODUCT_IMAGE_LINK) : null;
+    if (!link) return value;
+    return decodeURIComponent(link[1]) === String(productId) ? storedImages[Number(link[2])] : null;
+  })
+  .filter(value => value && !isProductImageLink(value));
+
 async function uploadProductImage(value, productId = "new", stableName = "") {
   if (!isDataImage(value)) return value;
 
@@ -558,15 +571,24 @@ app.post("/api/products", isAdmin, asyncRoute(async (req, res) => {
 }));
 
 app.put("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
-  const { name, price, stock, category, colors = [], image, images = [], featured = false, salePrice = null } = req.body;
-  const imageSources = normalizeProductImages(images, image);
+  const { name, price, stock, category, colors = [], image, images, featured = false, salePrice = null, clearImages = false } = req.body;
+  const { rows: current } = await pool.query("SELECT * FROM products WHERE id=$1", [req.params.id]);
+  if (!current[0]) return res.status(404).json({ error: "Product not found." });
+  const storedImages = normalizeProductImages(current[0].images, current[0].image, current[0].image_url);
+  const sentImages = normalizeProductImages(images, image);
+  // The admin page can save before its photos have loaded. An empty list only
+  // removes the photos when the owner asked for that (clearImages).
+  const imageSources = sentImages.length || clearImages === true
+    ? keepStoredPhotos(sentImages, storedImages, req.params.id)
+    : storedImages;
   const productImages = [];
-  for (const source of imageSources) productImages.push(await uploadProductImage(source, req.params.id));
-  const primarySource = image || imageSources[0] || "";
-  const primaryIndex = imageSources.indexOf(primarySource);
-  const primaryImage = primaryIndex >= 0 ? productImages[primaryIndex] : productImages[0] || "";
+  for (const source of imageSources) {
+    // Photos already stored stay exactly as they are; only new ones are uploaded.
+    productImages.push(storedImages.includes(source) ? source : await uploadProductImage(source, req.params.id));
+  }
+  const primaryImage = productImages[0] || "";
   const { rows } = await pool.query(
-    "UPDATE products SET name=$1, price=$2, stock=$3, category=$4, colors=$5, image=$6, images=$7, featured=$8, sale_price=$9, updated_at=NOW() WHERE id=$10 RETURNING *",
+    "UPDATE products SET name=$1, price=$2, stock=$3, category=$4, colors=$5, image=$6, image_url=NULL, images=$7, featured=$8, sale_price=$9, updated_at=NOW() WHERE id=$10 RETURNING *",
     [name, price, stock, category, JSON.stringify(colors), primaryImage, JSON.stringify(productImages), featured, salePrice, req.params.id]
   );
   if (!rows[0]) return res.status(404).json({ error: "Product not found." });
