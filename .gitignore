@@ -1,3 +1,6 @@
 node_modules/
 .env
 .DS_Store
+dev/.storage/
+dev/.seed-cache/
+dev/.outbox/

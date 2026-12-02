@@ -42,6 +42,10 @@
             sessionStorage.setItem("rays-admin-token", body.token);
             document.getElementById("adminPassword").value = "";
             if (status) status.textContent = "Signed in. Opening the admin dashboard…";
+            if (window.adminSessionExpired && window.resumeAdminSession) {
+                window.resumeAdminSession(body.token);
+                return;
+            }
             window.location.reload();
         } catch (error) {
             const message = error && error.name === "AbortError"
