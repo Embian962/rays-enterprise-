@@ -199,6 +199,12 @@ app.use(cors({
 // could run.
 app.use(express.json({ limit: "25mb" }));
 
+// A change to products, orders or sales makes the kept product list out of date.
+app.use((req, res, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) res.on("finish", forgetCatalog);
+  next();
+});
+
 const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
 const formatBusinessDate = value => new Intl.DateTimeFormat("en-KE", {
@@ -206,6 +212,21 @@ const formatBusinessDate = value => new Intl.DateTimeFormat("en-KE", {
   dateStyle: "medium",
   timeStyle: "short"
 }).format(new Date(value));
+// Older orders carry full copies of the product photos. Leave those in the
+// database: "data:" is enough for serializeOrderProducts to turn into a link.
+const lightPhoto = value => `CASE WHEN ${value} LIKE 'data:%' THEN 'data:' ELSE ${value} END`;
+const lightOrderProducts = `(
+  SELECT COALESCE(jsonb_agg(item
+    || CASE WHEN item ? 'image' THEN jsonb_build_object('image', ${lightPhoto("item->>'image'")}) ELSE '{}'::jsonb END
+    || CASE WHEN item ? 'image_url' THEN jsonb_build_object('image_url', ${lightPhoto("item->>'image_url'")}) ELSE '{}'::jsonb END
+    || CASE WHEN jsonb_typeof(item->'images') = 'array' THEN jsonb_build_object('images', (
+         SELECT COALESCE(jsonb_agg(${lightPhoto("photo")} ORDER BY place), '[]'::jsonb) FROM jsonb_array_elements_text(item->'images') WITH ORDINALITY AS p(photo, place)
+       )) ELSE '{}'::jsonb END
+    ORDER BY position), '[]'::jsonb)
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(orders.products) = 'array' THEN orders.products ELSE '[]'::jsonb END) WITH ORDINALITY AS items(item, position)
+) AS products`;
+const ORDER_FIELDS = `id, order_number, customer_name, customer_email, customer_phone, customer_location, customer_notes, total,
+  payment_method, payment_status, status, created_at, completed_at, ${lightOrderProducts}`;
 const serializeOrderProducts = products => (Array.isArray(products) ? products : []).map(product => {
   const id = encodeURIComponent(product.id || product.productId || "");
   const imagePath = index => id ? `/api/products/${id}/images/${index}` : "";
@@ -437,121 +458,210 @@ async function uploadProductImage(value, productId = "new", stableName = "") {
   return `${supabaseUrl}/storage/v1/object/public/${PRODUCT_IMAGE_BUCKET}/${objectPath}`;
 }
 
+// The photos a product really has, in the order used by /api/products/:id/images/:n.
+// A link to that address stored in the database is a photo that was lost, so it is left out.
+const storedPhotos = product => normalizeProductImages(
+  product.images,
+  isProductImageLink(product.image) ? "" : product.image,
+  isProductImageLink(product.image_url) ? "" : product.image_url
+).filter(image => !isProductImageLink(image));
+
 function publicProduct(product) {
-  const images = normalizeProductImages(product.images, product.image, product.image_url);
-  const primary = [product.image, product.image_url, ...images].find(image => typeof image === "string" && image.trim()) || "";
+  const images = storedPhotos(product);
   const { image_url: _legacyImageUrl, ...publicFields } = product;
-  return { ...publicFields, image: primary, images };
+  return { ...publicFields, image: images[0] || "", images };
+}
+
+// ---------- Product list ----------
+// Older photos are stored inside the product records, and reading them all just
+// to list the products took seconds. So the list is kept in memory, and photos
+// are looked at only for products whose photos changed since last time.
+const CATALOG_KEEP_MS = 30_000;
+const photoLinks = new Map(); // product id -> { key, images }
+let catalog = null;
+let catalogLoading = null;
+let catalogVersion = 0;
+
+function forgetCatalog() {
+  catalogVersion++;
+  catalog = null;
+  catalogLoading = null;
+}
+
+async function readCatalog() {
+  const { rows } = await pool.query(`
+    SELECT id, name, price, stock, category, colors, featured, sale_price, created_at, updated_at,
+      concat_ws('|', updated_at, octet_length(image), octet_length(image_url), pg_column_size(images)) AS photo_key
+    FROM products ORDER BY created_at DESC, id DESC
+  `);
+  const changed = rows.filter(row => photoLinks.get(String(row.id))?.key !== row.photo_key).map(row => row.id);
+  if (changed.length) {
+    const photos = await pool.query(`
+      SELECT id,
+        CASE WHEN image LIKE 'data:%' THEN $2 || md5(image) || '__' ELSE image END AS image,
+        CASE WHEN image_url LIKE 'data:%' THEN $2 || md5(image_url) || '__' ELSE image_url END AS image_url,
+        COALESCE((
+          SELECT jsonb_agg(CASE WHEN v.value LIKE 'data:%' THEN $2 || md5(v.value) || '__' ELSE v.value END ORDER BY v.ordinality)
+          FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END) WITH ORDINALITY AS v(value, ordinality)
+        ), '[]'::jsonb) AS images
+      FROM products WHERE id = ANY($1)
+    `, [changed, INLINE_IMAGE_REFERENCE_PREFIX]);
+    const keys = new Map(rows.map(row => [String(row.id), row.photo_key]));
+    for (const row of photos.rows) {
+      // The address contains the photo's own fingerprint, so it only changes when
+      // the photo does, and browsers can keep it when just the stock changed.
+      const images = storedPhotos(row).map((image, index) => isInlineImageReference(image)
+        ? `/api/products/${encodeURIComponent(row.id)}/images/${index}?v=${image.slice(INLINE_IMAGE_REFERENCE_PREFIX.length, -2).slice(0, 12)}`
+        : image);
+      photoLinks.set(String(row.id), { key: keys.get(String(row.id)), images });
+    }
+  }
+  const listed = new Set(rows.map(row => String(row.id)));
+  for (const id of photoLinks.keys()) if (!listed.has(id)) photoLinks.delete(id);
+  return rows.map(({ photo_key: _key, ...product }) => {
+    const images = photoLinks.get(String(product.id))?.images || [];
+    return { ...product, image: images[0] || "", images };
+  });
+}
+
+async function getCatalog() {
+  if (catalog && Date.now() - catalog.at < CATALOG_KEEP_MS) return catalog.products;
+  if (!catalogLoading) {
+    const version = catalogVersion;
+    const loading = readCatalog().then(products => {
+      // Something was changed while we were reading: don't keep this copy.
+      if (version === catalogVersion) catalog = { at: Date.now(), products };
+      return products;
+    }).finally(() => { if (catalogLoading === loading) catalogLoading = null; });
+    catalogLoading = loading;
+  }
+  return catalogLoading;
+}
+
+// ---------- Smaller photos ----------
+const PHOTO_WIDTHS = [400, 1200];
+const SMALL_PHOTO_MEMORY = 24 * 1024 * 1024;
+const smallPhotos = new Map();
+let smallPhotoBytes = 0;
+let resizing = 0;
+const resizeQueue = [];
+sharp.cache(false);
+sharp.concurrency(1);
+
+// At most two at a time, so a page full of photos can't use up the server's memory.
+async function oneOfTwo(task) {
+  if (resizing >= 2) await new Promise(resolve => resizeQueue.push(resolve));
+  else resizing++;
+  try { return await task(); } finally {
+    const next = resizeQueue.shift();
+    if (next) next(); else resizing--;
+  }
+}
+
+const resizePhoto = (input, width) => sharp(input, { limitInputPixels: 50_000_000 })
+  .rotate()
+  .resize({ width, height: width, fit: "inside", withoutEnlargement: true })
+  .webp({ quality: width <= 400 ? 76 : 82, effort: 4 })
+  .toBuffer();
+
+function rememberSmallPhoto(key, photo) {
+  if (smallPhotos.has(key)) return;
+  smallPhotos.set(key, photo);
+  smallPhotoBytes += photo.body.length;
+  for (const [oldKey, old] of smallPhotos) {
+    if (smallPhotoBytes <= SMALL_PHOTO_MEMORY) break;
+    smallPhotos.delete(oldKey);
+    smallPhotoBytes -= old.body.length;
+  }
+}
+
+// Photos are only fetched from the shop's own storage. When it is unavailable we
+// stop asking for a minute.
+let storageRestsUntil = 0;
+async function fetchStoredPhoto(url) {
+  const storage = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
+  if (!storage || !url.startsWith(`${storage}/storage/v1/object/public/`) || Date.now() < storageRestsUntil) return null;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) {
+      if (response.status !== 404 && response.status !== 400) storageRestsUntil = Date.now() + 60_000;
+      return null;
+    }
+    const body = Buffer.from(await response.arrayBuffer());
+    return body.length <= 20 * 1024 * 1024 ? body : null;
+  } catch {
+    storageRestsUntil = Date.now() + 60_000;
+    return null;
+  }
 }
 
 app.get("/api/products", asyncRoute(async (req, res) => {
+  const products = await getCatalog();
   if (String(req.query.summary || "") === "1") {
-    const { rows } = await pool.query("SELECT id, name, price, stock, category, colors, featured, sale_price, created_at, updated_at, (COALESCE(jsonb_array_length(images), 0) > 0 OR COALESCE(image, '') <> '') AS has_image FROM products ORDER BY created_at DESC");
-    return res.json(rows.map(product => ({ ...product, images: [], image: "", has_image: Boolean(product.has_image) })));
+    return res.set("Cache-Control", "no-store").json(products.map(product => ({ ...product, images: [], image: "", has_image: product.images.length > 0 })));
   }
-  if (String(req.query.catalog || "") === "1") {
-    // Never pull legacy base64 photos across the database connection just to
-    // replace them with lazy image URLs below. The placeholder keeps gallery
-    // order/deduplication intact without moving the image bytes.
-    const { rows } = await pool.query(`
-      SELECT id, name, price, stock, category, colors, featured, sale_price, created_at, updated_at,
-        CASE WHEN COALESCE(image, '') LIKE 'data:%' THEN $1 || md5(image) || '__' ELSE image END AS image,
-        COALESCE((
-          SELECT jsonb_agg(
-            CASE WHEN image_value.value LIKE 'data:%' THEN $1 || md5(image_value.value) || '__' ELSE image_value.value END
-            ORDER BY image_value.ordinality
-          )
-          FROM jsonb_array_elements_text(
-            CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END
-          ) WITH ORDINALITY AS image_value(value, ordinality)
-        ), '[]'::jsonb) AS images
-      FROM products ORDER BY created_at DESC
-    `, [INLINE_IMAGE_REFERENCE_PREFIX]);
-    const catalogProducts = rows.map(product => {
-      const normalized = publicProduct(product);
-      const imagePath = index => "/api/products/" + encodeURIComponent(product.id) + "/images/" + index + "?v=" + encodeURIComponent(product.updated_at || "");
-      const images = normalized.images.map((image, index) => isInlineImageReference(image) ? imagePath(index) : image);
-      const primaryIndex = normalized.images.indexOf(normalized.image);
-      const primary = isInlineImageReference(normalized.image)
-        ? imagePath(primaryIndex >= 0 ? primaryIndex : 0)
-        : images[0] || normalized.image || "";
-      return { ...normalized, image: primary, images };
-    });
-    return res.set("Cache-Control", "no-store").json(catalogProducts);
-  }
-  const { rows } = await pool.query(`
-    SELECT id, name, price, stock, category, colors, featured, sale_price, created_at, updated_at,
-      image, images
-    FROM products ORDER BY created_at DESC
-  `);
-  const products = rows.map(publicProduct);
+  // The shop asks without a "v": Vercel may answer from its own copy and refresh
+  // it behind the scenes. The admin page adds a "v" and always gets the newest.
+  res.set("Cache-Control", req.query.v ? "no-store" : "public, max-age=0, s-maxage=30, stale-while-revalidate=86400");
   res.json(products);
 }));
 
-// The customer catalog receives lightweight image URLs. Legacy data URLs stay
-// in the database and are streamed only when an <img> requests the image.
+// One photo of a product. ?w=400 gives the small version used on product cards.
 app.get("/api/products/:id/images/:index", asyncRoute(async (req, res) => {
-  const index = Number.parseInt(req.params.index, 10);
-  if (!Number.isInteger(index) || index < 0) return res.status(404).end();
-  // Select only the requested photo rather than transferring every gallery
-  // image (which may include large legacy base64 strings) for this request.
-  const { rows } = await pool.query(`
-    WITH image_candidates AS (
-      SELECT COALESCE(NULLIF(image_url, ''), NULLIF(image, '')) AS value, 0::bigint AS ordinal
-      FROM products WHERE id = $1
-      UNION ALL
-      SELECT image_value.value, image_value.ordinality::bigint AS ordinal
-      FROM products
-      CROSS JOIN LATERAL jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END
-      ) WITH ORDINALITY AS image_value(value, ordinality)
-      WHERE id = $1
-    ), normalized_images AS (
-      SELECT value, MIN(ordinal) AS ordinal
-      FROM image_candidates
-      WHERE value IS NOT NULL AND BTRIM(value) <> ''
-      GROUP BY value
-    ), indexed_images AS (
-      SELECT value, ROW_NUMBER() OVER (ORDER BY ordinal) - 1 AS image_index
-      FROM normalized_images
-    )
-    SELECT product.updated_at, indexed.value AS image
-    FROM products AS product
-    LEFT JOIN indexed_images AS indexed ON indexed.image_index = $2
-    WHERE product.id = $1
-  `, [req.params.id, index]);
-  const product = rows[0];
-  if (!product || !product.image) return res.status(404).end();
-  const image = product.image;
-  if (!image) return res.status(404).end();
+  const index = Number(req.params.index);
+  const id = Number(req.params.id);
+  const missing = () => res.status(404).set("Cache-Control", "public, max-age=60").end();
+  if (!Number.isInteger(index) || index < 0 || !Number.isInteger(id)) return missing();
+  const asked = Number(req.query.w) || 1200;
+  const width = PHOTO_WIDTHS.find(size => asked <= size) || 1200;
+  const version = String(req.query.v || "").slice(0, 80);
+  const send = photo => res.set({
+    "Content-Type": photo.type,
+    "Cache-Control": version ? "public, max-age=31536000, immutable" : "public, max-age=300"
+  }).send(photo.body);
 
-  const dataUrl = image.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]*)$/);
-  if (dataUrl) {
-    const input = Buffer.from(dataUrl[2], "base64");
-    let body = input;
-    let contentType = dataUrl[1];
-    try {
-      body = await sharp(input, { limitInputPixels: 50_000_000 })
-        .rotate()
-        .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
-        .webp({ quality: 82, effort: 4 })
-        .toBuffer();
-      contentType = "image/webp";
-    } catch {
-      // Keep legacy images viewable if a historic file cannot be decoded.
+  const key = `${id}/${index}/${width}/${version}`;
+  if (version && smallPhotos.has(key)) return send(smallPhotos.get(key));
+
+  await oneOfTwo(async () => {
+    if (version && smallPhotos.has(key)) return send(smallPhotos.get(key));
+    // Read only the photo that was asked for, never the whole gallery.
+    const { rows } = await pool.query(`
+      WITH candidates AS (
+        SELECT CASE WHEN COALESCE(image_url, '') <> '' AND image_url NOT LIKE '%/api/products/%/images/%' THEN image_url ELSE image END AS value, 0::bigint AS ordinal
+        FROM products WHERE id = $1
+        UNION ALL
+        SELECT v.value, v.ordinality
+        FROM products CROSS JOIN LATERAL jsonb_array_elements_text(
+          CASE WHEN jsonb_typeof(images) = 'array' THEN images ELSE '[]'::jsonb END
+        ) WITH ORDINALITY AS v(value, ordinality)
+        WHERE id = $1
+      ), photos AS (
+        SELECT value, MIN(ordinal) AS ordinal FROM candidates
+        WHERE value IS NOT NULL AND BTRIM(value) <> '' AND (value LIKE 'data:%' OR value NOT LIKE '%/api/products/%/images/%')
+        GROUP BY value
+      )
+      SELECT value FROM photos ORDER BY ordinal LIMIT 1 OFFSET $2
+    `, [id, index]);
+    const image = rows[0]?.value;
+    if (!image) return missing();
+
+    const embedded = image.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]*)$/);
+    const input = embedded ? Buffer.from(embedded[2], "base64") : await fetchStoredPhoto(image);
+    if (!input) {
+      if (!/^https?:\/\//i.test(image)) return missing();
+      return res.set("Cache-Control", "public, max-age=60").redirect(302, image);
     }
-    res.set({
-      "Content-Type": contentType,
-      "Content-Length": String(body.length),
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "Last-Modified": new Date(product.updated_at || Date.now()).toUTCString()
-    });
-    return res.send(body);
-  }
-
-  if (!/^https?:\/\//i.test(image)) return res.status(404).end();
-  res.set("Cache-Control", "public, max-age=31536000, immutable");
-  return res.redirect(302, image);
+    let photo;
+    try {
+      photo = { type: "image/webp", body: await resizePhoto(input, width) };
+    } catch {
+      // Keep older photos viewable if a file cannot be converted.
+      photo = { type: embedded ? embedded[1] : "image/jpeg", body: input };
+    }
+    if (version && width <= 400) rememberSmallPhoto(key, photo);
+    send(photo);
+  });
 }));
 
 
@@ -574,7 +684,7 @@ app.put("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
   const { name, price, stock, category, colors = [], image, images, featured = false, salePrice = null, clearImages = false } = req.body;
   const { rows: current } = await pool.query("SELECT * FROM products WHERE id=$1", [req.params.id]);
   if (!current[0]) return res.status(404).json({ error: "Product not found." });
-  const storedImages = normalizeProductImages(current[0].images, current[0].image, current[0].image_url);
+  const storedImages = storedPhotos(current[0]);
   const sentImages = normalizeProductImages(images, image);
   // The admin page can save before its photos have loaded. An empty list only
   // removes the photos when the owner asked for that (clearImages).
@@ -605,10 +715,10 @@ app.post("/api/admin/migrate-images", isAdmin, asyncRoute(async (req, res) => {
   let migratedProducts = 0;
   let migratedImages = 0;
   for (const { id } of rows) {
-    const result = await pool.query("SELECT id, image, images FROM products WHERE id=$1", [id]);
+    const result = await pool.query("SELECT id, image, image_url, images FROM products WHERE id=$1", [id]);
     const product = result.rows[0];
     if (!product) continue;
-    const imageSources = normalizeProductImages(product.images, product.image, product.image_url);
+    const imageSources = storedPhotos(product);
     const migratedGallery = [];
     for (let index = 0; index < imageSources.length; index++) {
       const source = imageSources[index];
@@ -616,11 +726,8 @@ app.post("/api/admin/migrate-images", isAdmin, asyncRoute(async (req, res) => {
       if (isDataImage(source)) migratedImages++;
       migratedGallery.push(stored);
     }
-    const primarySource = product.image || product.image_url || imageSources[0] || "";
-    const primaryIndex = imageSources.indexOf(primarySource);
-    const primaryImage = primaryIndex >= 0 ? migratedGallery[primaryIndex] : await uploadProductImage(primarySource, product.id);
-    const finalImages = [...new Set([primaryImage, ...migratedGallery].filter(Boolean))];
-    await pool.query("UPDATE products SET image=$1, images=$2, updated_at=NOW() WHERE id=$3", [primaryImage || finalImages[0] || "", JSON.stringify(finalImages), product.id]);
+    const finalImages = [...new Set(migratedGallery.filter(Boolean))];
+    await pool.query("UPDATE products SET image=$1, image_url=NULL, images=$2, updated_at=NOW() WHERE id=$3", [finalImages[0] || "", JSON.stringify(finalImages), product.id]);
     migratedProducts++;
   }
   const remaining = await pool.query(`SELECT COUNT(*)::int AS count FROM products WHERE ${hasInlineProductImages}`);
@@ -730,7 +837,7 @@ app.post("/api/orders/track", asyncRoute(async (req, res) => {
     return res.status(400).json({ error: "Order number and phone number are required." });
   }
   const { rows } = await pool.query(
-    "SELECT * FROM orders WHERE id=$1 AND customer_phone=$2",
+    `SELECT ${ORDER_FIELDS} FROM orders WHERE id=$1 AND customer_phone=$2`,
     [orderId, String(customerPhone).trim()]
   );
   if (!rows[0]) return res.status(404).json({ error: "Order not found." });
@@ -753,11 +860,11 @@ const getCustomerEmailFromSession = async req => {
 app.post("/api/orders/mine", asyncRoute(async (req, res) => {
   const email = await getCustomerEmailFromSession(req);
   if (!email) return res.status(401).json({ error: "Please sign in to view your orders." });
-  const { rows } = await pool.query("SELECT * FROM orders WHERE LOWER(customer_email)=$1 ORDER BY created_at DESC", [email]);
+  const { rows } = await pool.query(`SELECT ${ORDER_FIELDS} FROM orders WHERE LOWER(customer_email)=$1 ORDER BY created_at DESC`, [email]);
   res.json(rows.map(serializeOrder));
 }));
 app.get("/api/orders", isAdmin, asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT * FROM orders ORDER BY created_at DESC");
+  const { rows } = await pool.query(`SELECT ${ORDER_FIELDS} FROM orders ORDER BY created_at DESC`);
   res.json(rows.map(serializeOrder));
 }));
 
@@ -872,7 +979,7 @@ app.get("/api/receipts/sources", isAdmin, asyncRoute(async (_req, res) => {
     pool.query(`SELECT s.id, s.customer_name, s.customer_phone, s.total, s.payment_method, s.created_at,
       COALESCE(json_agg(json_build_object('productName', i.product_name, 'quantity', i.quantity, 'unitPrice', i.unit_price, 'lineTotal', i.line_total) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL), '[]') AS items
       FROM offline_sales s LEFT JOIN offline_sale_items i ON i.sale_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 250`),
-    pool.query("SELECT id, order_number, customer_name, customer_phone, total, payment_method, payment_status, products, created_at FROM orders WHERE status='Completed' ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 250")
+    pool.query(`SELECT ${ORDER_FIELDS} FROM orders WHERE status='Completed' ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 250`)
   ]);
   const sources = [
     ...offline.rows.map(row => ({ source_type: "offline", source_id: row.id, reference: `Sale #${row.id}`, customer_name: row.customer_name || "", customer_phone: row.customer_phone || "", total: Number(row.total), payment_method: row.payment_method, payment_status: "Recorded sale", items: row.items, created_at: row.created_at })),
@@ -974,7 +1081,10 @@ app.use((error, _req, res, _next) => {
 
 await ensureProductSchema();
 await ensureSharedDataSchema();
-app.listen(port, () => console.log(`Ray's Enterprise API listening on port ${port}`));
+app.listen(port, () => {
+  console.log(`Ray's Enterprise API listening on port ${port}`);
+  getCatalog().catch(error => console.error("Could not prepare the product list:", error.message));
+});
 
 
 
