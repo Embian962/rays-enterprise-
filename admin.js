@@ -2297,9 +2297,13 @@ function loadSharedAdminData() {
 }
 
 if (adminToken) loadSharedAdminData();
+// Check for new orders only while someone is looking at this page.
 setInterval(function() {
-    if (adminToken) loadSharedAdminData();
+    if (adminToken && !document.hidden) loadSharedAdminData();
 }, 30000);
+document.addEventListener("visibilitychange", function() {
+    if (adminToken && !document.hidden) loadSharedAdminData();
+});
 
 
 // Feedback inbox: unread review IDs are remembered on this admin device.
