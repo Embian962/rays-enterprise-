@@ -36,10 +36,12 @@
 
     <!-- Laptop menu: open unless the customer collapsed it. Set before the page draws. -->
     <script>try { if (localStorage.getItem("rays-menu-collapsed") === "1") document.documentElement.classList.add("menu-collapsed"); } catch (error) { /* storage blocked */ }</script>
+    <link rel="icon" type="image/webp" href="/logo-120.webp">
     <link rel="preload" href="/api/products?catalog=1" as="fetch" crossorigin="anonymous">
     <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="style.css?v=20261202-banner-9">
-    <link rel="stylesheet" href="home.css?v=20261202-banner-9">
+    <link rel="stylesheet" href="style.css?v=20261203-shop-6">
+    <link rel="stylesheet" href="home.css?v=20261203-shop-6">
+    <link rel="stylesheet" href="shop-checkout.css?v=20261203-shop-6">
 </head>
 
 <body>
@@ -295,383 +297,45 @@
      CHECKOUT
 ========================================== -->
 
-<section
-    id="checkout"
-    class="checkout-section"
-    style="display: none;"
->
-
-    <h2>Checkout</h2>
-
-    <p>
-        Enter your details and choose your preferred payment method.
-    </p>
-
-
-    <form id="checkoutForm" novalidate>
-
-        <div class="checkout-summary" id="checkout-summary" aria-live="polite"></div>
-
-        <h3 class="checkout-step-title">Your details</h3>
-
-
-        <label for="customerName">
-            Full Name
-        </label>
-
-        <input
-            type="text"
-            id="customerName"
-            placeholder="Enter your full name"
-            autocomplete="name"
-            required
-            aria-describedby="customerName-error"
-        >
-        <p class="field-error" id="customerName-error" hidden></p>
-
-
-        <label for="customerPhone">
-            Phone Number
-        </label>
-
-        <input
-            type="tel"
-            id="customerPhone"
-            placeholder="e.g. 0712 345 678"
-            autocomplete="tel"
-            inputmode="tel"
-            required
-            aria-describedby="customerPhone-hint customerPhone-error"
-        >
-        <p class="field-hint" id="customerPhone-hint">We'll call this number to confirm your delivery.</p>
-        <p class="field-error" id="customerPhone-error" hidden></p>
-
-
-        <label for="customerLocation">
-            Delivery Location
-        </label>
-
-        <input
-            type="text"
-            id="customerLocation"
-            placeholder="e.g. Kilimani, Argwings Kodhek Rd, Apartment 4B"
-            autocomplete="street-address"
-            required
-            aria-describedby="customerLocation-error"
-        >
-        <p class="field-error" id="customerLocation-error" hidden></p>
-
-
-        <label for="customerNotes">
-            Order Notes
-        </label>
-
-        <textarea
-            id="customerNotes"
-            placeholder="Any additional information..."
-        ></textarea>
-
-
-        <!-- ==========================================
-             PAYMENT METHOD
-        ========================================== -->
-
-        <div class="payment-method-section">
-
-            <h3>
-                Choose Payment Method
-            </h3>
-
-
-            <div class="payment-methods">
-
-                <label class="payment-option">
-
-                    <input
-                        type="radio"
-                        name="paymentMethod"
-                        value="delivery"
-                        checked
-                    >
-
-                    <div class="payment-option-content">
-
-                        <strong>
-                            Pay on Delivery
-                        </strong>
-
-                        <span>
-                            Pay when your order is delivered.
-                        </span>
-
-                    </div>
-
-                </label>
-
-
-                <label class="payment-option">
-
-                    <input
-                        type="radio"
-                        name="paymentMethod"
-                        value="order"
-                    >
-
-                    <div class="payment-option-content">
-
-                        <strong>
-                            M-Pesa Paybill
-                        </strong>
-
-                        <span>
-                            Pay before your order is processed.
-                        </span>
-
-                    </div>
-
-                </label>
-
-            </div>
-
-        </div>
-
-
-        <!-- ==========================================
-             MPESA
-        ========================================== -->
-
-        <div
-            id="mpesa-payment"
-            class="mpesa-payment"
-            style="display: none;"
-        >
-
-            <h3>M-Pesa Payment</h3>
-
-            <p>
-                Go to M-Pesa, select Pay Bill, then enter the details below.
-            </p>
-
-            <div class="mpesa-details">
-
-                <p>
-                    <strong>Paybill Number:</strong>
-
-                    <span id="mpesa-paybill">522533</span>
-                    <button type="button" class="copy-button" data-copy-target="mpesa-paybill">Copy</button>
-                </p>
-
-                <p>
-                    <strong>Account Number:</strong>
-
-                    <span id="mpesa-account">8061372</span>
-                    <button type="button" class="copy-button" data-copy-target="mpesa-account">Copy</button>
-                </p>
-
-                <p>
-                    <strong>Amount:</strong>
-
-                    KSh
-                    <span id="mpesa-amount">
-                        0
-                    </span>
-                </p>
-
-            </div>
-
-
-            <label for="mpesaCode" class="mpesa-code-label">M-Pesa confirmation code</label>
-            <input
-                type="text"
-                id="mpesaCode"
-                maxlength="10"
-                autocomplete="off"
-                autocapitalize="characters"
-                spellcheck="false"
-                placeholder="e.g. SLK4H7Q2XZ"
-                aria-describedby="mpesaCode-hint mpesaCode-error"
-            >
-            <p class="field-hint" id="mpesaCode-hint">The 10-character code at the start of your M-Pesa SMS. We check it before sending your order.</p>
-            <p class="field-error" id="mpesaCode-error" hidden></p>
-
-        </div>
-
-
-        <!-- ==========================================
-             CHECKOUT BUTTONS
-        ========================================== -->
-
-        <button
-            type="submit"
-            id="place-order-button"
-        >
-            Place Order
-        </button>
-
-
-        <button
-            type="button"
-            class="back-to-cart-button"
-            onclick="hideCheckout()"
-        >
-            ← Back to Cart
-        </button>
-
-    </form>
-
-</section>
-
-
-<!-- ==========================================
-     ORDER CONFIRMATION
-========================================== -->
-
-<section
-    id="order-confirmation"
-    class="order-confirmation"
-    style="display: none;"
->
-
-    <div class="confirmation-box">
-
-        <div class="confirmation-icon">
-            ✓
-        </div>
-
-        <h2>
-            Order Placed Successfully!
-        </h2>
-
-        <p class="confirmation-message">
-            Thank you for shopping with Ray's Enterprise.
-        </p>
-
-
-        <div class="order-summary">
-
-            <h3>
-                Order Details
-            </h3>
-
-
-            <div class="order-detail-row">
-
-                <span>Order Number:</span>
-
-                <strong id="confirmation-order-number">
-                    -
-                </strong>
-
-            </div>
-
-
-            <div class="order-detail-row">
-
-                <span>Customer:</span>
-
-                <strong id="confirmation-customer-name">
-                    -
-                </strong>
-
-            </div>
-
-
-            <div class="order-detail-row">
-
-                <span>Phone:</span>
-
-                <strong id="confirmation-customer-phone">
-                    -
-                </strong>
-
-            </div>
-
-
-            <div class="order-detail-row">
-
-                <span>Delivery Location:</span>
-
-                <strong id="confirmation-location">
-                    -
-                </strong>
-
-            </div>
-
-
-            <div class="order-detail-row">
-
-                <span>Payment Method:</span>
-
-                <strong id="confirmation-payment-method">
-                    -
-                </strong>
-
-            </div>
-
-
-            <div class="order-detail-row">
-
-                <span>Status:</span>
-
-                <strong id="confirmation-status">
-                    Pending
-                </strong>
-
-            </div>
-
-        </div>
-
-
-        <div class="ordered-products">
-
-            <h3>
-                Items Ordered
-            </h3>
-
-            <div id="confirmation-products"></div>
-
-        </div>
-
-
-        <div class="confirmation-next-steps">
-            <h3>What happens next</h3>
-            <ol>
-                <li>We'll call you on <strong id="confirmation-call-phone">your number</strong> to confirm your order and delivery.</li>
-                <li id="confirmation-payment-step">You pay when your order is delivered.</li>
-                <li>Questions? Chat with us on WhatsApp and mention your order number.</li>
-            </ol>
-            <a id="confirmation-whatsapp" class="confirmation-whatsapp" href="https://wa.me/254757598447" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8.500 8 0 0 0-7.200 12.200L3.500 20.500l4.600-1.200A8.500 8 0 1 0 12 4zM8.500 12h.01M12 12h.01M15.500 12h.01"/></svg> WhatsApp us about this order</a>
-        </div>
-
-        <div class="confirmation-total-box">
-
-            <span>
-                Total Amount
-            </span>
-
-            <strong>
-
-                KSh
-                <span id="confirmation-total">
-                    0
-                </span>
-
-            </strong>
-
-        </div>
-
-
-        <button
-            type="button"
-            class="continue-shopping-button"
-            onclick="continueShopping()"
-        >
-            Continue Shopping
-        </button>
-
+<section id="order-checkout" class="order-checkout" style="display: none;">
+    <ol class="checkout-steps" aria-label="Steps"><li class="is-past"><button type="button" data-back-to-cart>Cart</button></li><li class="is-now" aria-current="step">Your details</li><li>Done</li></ol>
+    <div class="checkout-sides">
+        <aside id="order-summary" aria-label="Your order"></aside>
+        <form id="orderForm" novalidate>
+            <h1>Your details</h1>
+            <button type="button" id="clear-details" class="plain-link" hidden>These aren't my details</button>
+                <div class="field"><label for="customerName">Your name</label><input type="text" id="customerName" autocomplete="name" aria-describedby="customerName-error"><p class="field-error" id="customerName-error" role="alert" hidden></p></div>
+                <div class="field"><label for="customerPhone">Phone number</label><input type="tel" id="customerPhone" placeholder="0712 345 678" autocomplete="tel" inputmode="tel" aria-describedby="customerPhone-hint customerPhone-error"><p class="field-hint" id="customerPhone-hint">We call this number to confirm.</p><p class="field-error" id="customerPhone-error" role="alert" hidden></p></div>
+
+                <fieldset id="delivery-choice" class="choices" hidden><legend>How do you want to get it?</legend>
+                    <label><input type="radio" name="deliveryMethod" value="delivery" checked><span><strong>Deliver to me</strong></span></label>
+                    <label><input type="radio" name="deliveryMethod" value="pickup"><span><strong>I'll collect it</strong><small>Free</small></span></label></fieldset>
+                <p id="pickup-note" class="checkout-note" hidden>Collect at <strong>Amona Arcade, 1st Floor, Shop 14 &amp; 15</strong>. Every day, 8am to 8pm. We call you when it's ready.</p>
+                <div class="field" id="area-field"><label for="orderArea">Area</label><select id="orderArea" aria-describedby="orderArea-error"></select><p class="field-error" id="orderArea-error" role="alert" hidden></p></div>
+                <div class="field" id="location-field"><label for="customerLocation">Building or street</label><input type="text" id="customerLocation" placeholder="Like Argwings Kodhek Rd, Apartment 4B" autocomplete="street-address" aria-describedby="customerLocation-error"><p class="field-error" id="customerLocation-error" role="alert" hidden></p></div>
+
+                <details class="add-note"><summary>Add a note</summary><label for="customerNotes" class="visually-hidden">Note</label><textarea id="customerNotes" rows="3" maxlength="1000" placeholder="Like a good time to call, or the gate to use"></textarea></details>
+
+                <fieldset class="choices"><legend>How do you want to pay?</legend>
+                    <label><input type="radio" name="paymentMethod" value="delivery" checked><span><strong id="pay-later-title">Pay on delivery</strong><small id="pay-later-text">Cash or M-Pesa when it arrives.</small></span></label>
+                    <label><input type="radio" name="paymentMethod" value="order"><span><strong>M-Pesa now</strong><small>Pay first with Paybill.</small></span></label></fieldset>
+                <div id="mpesa-payment" class="mpesa-steps" hidden>
+                    <ol><li>On your phone, open <strong>M-Pesa</strong>, then <strong>Lipa na M-Pesa</strong> and <strong>Pay Bill</strong>.</li>
+                    <li>Business number <strong id="mpesa-paybill">522533</strong> <button type="button" class="copy-button" data-copy-target="mpesa-paybill">Copy</button></li>
+                    <li>Account number <strong id="mpesa-account">8061372</strong> <button type="button" class="copy-button" data-copy-target="mpesa-account">Copy</button></li>
+                    <li>Amount <strong>KSh <span id="mpesa-amount">0</span></strong></li></ol>
+                <div class="field"><label for="mpesaCode">Code from the M-Pesa SMS</label><input type="text" id="mpesaCode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SLK4H7Q2XZ" aria-describedby="mpesaCode-error"><p class="field-error" id="mpesaCode-error" role="alert" hidden></p></div>
+                </div>
+
+                <label class="remember"><input type="checkbox" name="remember" checked><span>Remember my details on this phone</span></label>
+                <p id="order-problem" class="order-problem" role="alert" hidden></p>
+                <button type="submit" id="place-order-button" class="buy-button">Place order</button>
+                <p class="checkout-note">Nothing is charged here. We call you before we send anything.</p>
+        </form>
     </div>
-
 </section>
+
+<section id="order-done" class="order-done" style="display: none;"></section>
 
 
 <!-- ==========================================
@@ -819,8 +483,10 @@
 
 
 <script src="api-config.js?v=20260915-auth-fix"></script>
-<script src="checkout-script.js?v=20261202-banner-9"></script>
-<script src="home.js?v=20261202-banner-9"></script>
+<script src="shop-product.js?v=20261203-shop-6"></script>
+<script src="shop-checkout.js?v=20261203-shop-6"></script>
+<script src="checkout-script.js?v=20261203-shop-6"></script>
+<script src="home.js?v=20261203-shop-6"></script>
 
 </body>
 

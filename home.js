@@ -23,7 +23,9 @@
 
     // Rows from top to bottom. A row with fewer than four products is left out.
     const ROWS = [
+        { title: "On sale", sale: true },
         { title: "New arrivals", newest: true },
+        { title: "Best sellers", best: true },
         { category: "kitchenware" },
         { category: "bedding-and-linens" },
         { category: "home-decor-and-wall-decor" },
@@ -105,7 +107,7 @@
 
     // ---------- Products ----------
 
-    const canBuy = function(product) { return Number(product.stock) > 0 && Number(product.price) > 0; };
+    const canBuy = function(product) { return Number(product.stock) > 0 && productPrice(product) > 0; };
     const photosFirst = function(list) {
         return list.slice().sort(function(a, b) { return (getProductImages(b).length > 0) - (getProductImages(a).length > 0); });
     };
@@ -187,7 +189,7 @@
             last.className = "home-row-end";
             last.innerHTML = lineIcon("M5 12h14M13 6l6 6-6 6");
             const text = document.createElement("span");
-            text.textContent = "See all " + (title === "New arrivals" ? "new products" : title);
+            text.textContent = "See all " + (title === "New arrivals" ? "new products" : title === "On sale" ? "sale prices" : title);
             last.appendChild(text);
             last.addEventListener("click", seeAll);
             track.appendChild(last);
@@ -249,21 +251,32 @@
         rows.appendChild(row);
     }
 
+    // Which products sell most comes from the shop's own sales, best first.
+    let bestSellers = [];
+    fetch((window.RAYS_API_URL || "").replace(/\/$/, "") + "/api/best-sellers").then(function(response) { return response.ok ? response.json() : []; }).then(function(ids) {
+        bestSellers = Array.isArray(ids) ? ids.map(String) : [];
+        if (bestSellers.length && catalogProducts.length) renderRows(catalogProducts);
+    }).catch(function() { /* the page is fine without this row */ });
+
     function renderRows(products) {
         rows.replaceChildren();
         const available = products.filter(canBuy);
         const used = new Set();
         ROWS.forEach(function(row) {
-            const pool = row.newest
+            const pool = row.sale
+                ? available.filter(isOnSale).sort(function(a, b) { return productPrice(a) / a.price - productPrice(b) / b.price; })
+                : row.best
+                ? photosFirst(bestSellers.map(function(id) { return available.find(function(product) { return String(product.id) === id; }); }).filter(Boolean))
+                : row.newest
                 ? photosFirst(newestFirst(available).slice(0, 60))
                 : photosFirst(available.filter(function(product) { return categoryGroup(product.category).slug === row.category; }));
             const chosen = pool.filter(function(product) { return !used.has(product.id); }).slice(0, ROW_SIZE);
-            if (chosen.length < 4) return;
+            if (chosen.length < (row.sale ? 2 : 4)) return;
             chosen.forEach(function(product) { used.add(product.id); });
             rows.appendChild(createRow(
                 row.title || categoryLabel(row.category),
                 chosen,
-                row.newest ? openNewest : function() { openCategory(row.category); }
+                row.best ? null : row.newest ? openNewest : function() { openCategory(row.sale ? "on-sale" : row.category); }
             ));
         });
         renderRecentlyViewed();

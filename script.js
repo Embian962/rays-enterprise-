@@ -114,7 +114,7 @@ function syncCartWithCatalog() {
         if (stock <= 0) return false;
         item.id = product.id;
         item.name = product.name;
-        item.price = Number(product.price);
+        item.price = productPrice(product);
         item.image = photoAt(product, getProductImages(product)[0], 400);
         item.stock = stock;
         item.quantity = Math.min(Number(item.quantity) || 1, stock);
@@ -205,21 +205,6 @@ function saveOrders(orders) {
 // CART TOTAL
 // ==========================================
 
-function getCartTotal() {
-
-    let total = 0;
-
-    cart.forEach(function(product) {
-
-        total +=
-            Number(product.price) *
-            Number(product.quantity);
-
-    });
-
-    return total;
-
-}
 
 
 // ==========================================
@@ -234,99 +219,15 @@ function normalizeKenyanPhone(value) {
     return match ? "0" + match[1] : "";
 }
 
-function setFieldError(fieldId, message) {
-    const field = document.getElementById(fieldId);
-    const error = document.getElementById(fieldId + "-error");
-    if (field) field.setAttribute("aria-invalid", message ? "true" : "false");
-    if (error) {
-        error.textContent = message || "";
-        error.hidden = !message;
-    }
-}
 
 // Order summary at the top of checkout, and the total on the Place order button.
-function renderCheckoutSummary() {
-    const summary = document.getElementById("checkout-summary");
-    const placeOrderButton = document.getElementById("place-order-button");
-    const total = getCartTotal();
-    const itemCount = cart.reduce(function(sum, item) { return sum + Number(item.quantity || 0); }, 0);
-    if (placeOrderButton && !placeOrderButton.disabled) {
-        placeOrderButton.textContent = cart.length ? "Place order – KSh " + total.toLocaleString() : "Place order";
-    }
-    if (!summary) return;
-    summary.innerHTML =
-        "<h3>Order summary <span>" + itemCount + (itemCount === 1 ? " item" : " items") + "</span></h3>" +
-        "<ul>" + cart.map(function(item) {
-            const lineTotal = Number(item.price) * Number(item.quantity);
-            return "<li><span>" + escapeProductHtml(displayName(item.name)) + (item.color ? " <small>(" + escapeProductHtml(displayName(item.color)) + ")</small>" : "") +
-                " × " + Number(item.quantity) + "</span><strong>KSh " + lineTotal.toLocaleString() + "</strong></li>";
-        }).join("") + "</ul>" +
-        "<p class='checkout-summary-delivery'><span>Delivery</span><span>Confirmed when we call you</span></p>" +
-        "<p class='checkout-summary-total'><span>Total for items</span><strong>KSh " + total.toLocaleString() + "</strong></p>" +
-        "<button type='button' class='checkout-edit-cart' onclick='hideCheckout()'>Edit cart</button>";
-}
 
-function showCheckout(event) {
-    if (event) event.preventDefault();
-    if (cart.length === 0) {
-        showShopToast("Your cart is empty – add a product first.", null, null, "warning");
-        showProducts();
-        return;
-    }
-
-
-    hideAllSections();
-
-
-    const checkout =
-        document.getElementById("checkout");
-
-
-    if (!checkout) {
-        return;
-    }
-
-
-        checkout.style.display = "block";
-    updatePaymentAmount();
-    updatePaymentMethod();
-    renderCheckoutSummary();
-    scrollToTop();
-
-}
 
 
 // ==========================================
 // HIDE CHECKOUT
 // ==========================================
 
-function hideCheckout() {
-
-    const checkout =
-        document.getElementById("checkout");
-
-
-    const cartSection =
-        document.getElementById("cart");
-
-
-    if (checkout) {
-
-        checkout.style.display = "none";
-
-    }
-
-
-    if (cartSection) {
-
-        cartSection.style.display = "block";
-
-
-        scrollToTop();
-
-    }
-
-}
 
 
 // ==========================================
@@ -352,6 +253,8 @@ function markActivePage() {
 }
 
 function hideAllSections() {
+    hideShopToast();
+    closeProductWindow();
 
     const sections = [
 
@@ -361,9 +264,9 @@ function hideAllSections() {
 
         "my-list",
 
-        "checkout",
+        "order-checkout",
 
-        "order-confirmation",
+        "order-done",
 
         "my-orders",
 
@@ -565,7 +468,7 @@ function displayMyList() {
                 >
             <div>
                 <h3>${escapeProductHtml(displayName(product.name))}</h3>
-                <p>${Number(product.price) > 0 ? "KSh " + Number(product.price).toLocaleString() : "Ask for price"}</p>
+                <p>${priceHtml(product)}</p>
             </div>
             <div class="my-list-actions">
                 <button type="button" class="my-list-add-button">Add to Cart</button>
@@ -594,100 +497,6 @@ function displayMyList() {
 // ADD TO CART
 // ==========================================
 
-function addToCart(productName, color) {
-
-    const products = catalogProducts.length ? catalogProducts : getProducts();
-
-
-    const product =
-        products.find(function(item) {
-
-            return item.name === productName;
-
-        });
-
-
-    if (!product) {
-
-        showShopToast("This product could not be found. Please refresh the page.", null, null, "warning");
-
-        return;
-    }
-
-
-        if (!(Number(product.price) > 0)) {
-        showShopToast("Please ask us for the price of " + product.name + " on WhatsApp.", null, null, "warning");
-        return;
-    }
-    const stock =
-        Number(product.stock) || 0;
-    if (stock <= 0) {
-
-        showShopToast(product.name + " is currently out of stock.", null, null, "warning");
-
-        return;
-    }
-
-
-    const existingProduct =
-        cart.find(function(item) {
-
-            return (
-                item.name === productName &&
-                item.color === color
-            );
-
-        });
-
-
-    if (existingProduct) {
-
-        if (
-            stock > 0 && existingProduct.quantity >= stock
-        ) {
-
-            showShopToast("Sorry, only " + stock + " " + product.name + " available.", null, null, "warning");
-
-            return;
-        }
-
-
-        existingProduct.quantity++;
-
-    } else {
-
-        cart.push({
-
-            id:
-                product.id,
-
-            name:
-                product.name,
-
-            image:
-                photoAt(product, getProductImages(product)[0], 400),
-
-            price:
-                Number(product.price),
-
-            quantity:
-                1,
-
-            stock:
-                stock,
-
-            color:
-                color || ""
-
-        });
-
-    }
-
-
-    displayCart();
-    return true;
-
-}
 
 
 // ==========================================
@@ -921,37 +730,6 @@ function removeFromCart(index) {
 
 // Small message at the top of the screen instead of a blocking popup.
 // Optional action button (e.g. Undo). Disappears on its own.
-function showShopToast(message, actionLabel, action, tone) {
-    let toast = document.getElementById("shop-toast");
-    if (!toast) {
-        toast = document.createElement("div");
-        toast.id = "shop-toast";
-        toast.className = "shop-toast";
-        toast.setAttribute("role", "status");
-        toast.setAttribute("aria-live", "polite");
-        document.body.appendChild(toast);
-    }
-    toast.className = "shop-toast" + (tone === "warning" ? " is-warning" : "");
-    toast.innerHTML = "";
-    const text = document.createElement("span");
-    text.textContent = message;
-    toast.appendChild(text);
-    if (actionLabel && typeof action === "function") {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = actionLabel;
-        button.addEventListener("click", function() {
-            hide();
-            action();
-        });
-        toast.appendChild(button);
-    }
-    const hide = function() { toast.classList.remove("is-visible"); };
-    void toast.offsetWidth;
-    toast.classList.add("is-visible");
-    clearTimeout(toast._timer);
-    toast._timer = setTimeout(hide, actionLabel || tone === "warning" ? 5000 : 2500);
-}
 
 
 // ==========================================
@@ -1134,6 +912,7 @@ function categoryGroup(category) {
 }
 
 function categoryLabel(category) {
+    if (category === "on-sale") return "On sale";
     return categoryGroup(category).label;
 }
 
@@ -1416,95 +1195,7 @@ function enableSwipe(element, onSwipeRight, onSwipeLeft) {
     }, { passive: true });
 }
 
-function openProductDetails(product) {
-    document.dispatchEvent(new CustomEvent("product:viewed", { detail: product.id }));
-    const images = getProductImages(product);
-    const price = Number(product.price) || 0;
-    const colors = Array.isArray(product.colors) ? product.colors : [];
-    let panel = document.getElementById("product-details-modal");
-    if (!panel) {
-        panel = document.createElement("div");
-        panel.id = "product-details-modal";
-        panel.className = "product-details-modal";
-        document.body.appendChild(panel);
-    }
-    const mainImage = images[0] || "product-placeholder.svg";
-    panel.innerHTML = `
-        <div class="product-details-dialog" role="dialog" aria-modal="true" aria-labelledby="product-details-title">
-            <button type="button" class="product-details-close" aria-label="Close product details">×</button>
-            <div class="product-details-gallery">
-                <div class="product-details-main">
-                    <img class="product-details-main-image" src="${escapeProductHtml(mainImage)}" alt="${escapeProductHtml(displayName(product.name))}" decoding="async" onerror="if(!this.src.endsWith('product-placeholder.svg'))this.src='product-placeholder.svg'">
-                    ${images.length > 1 ? `<span class="gallery-counter product-details-counter" aria-hidden="true">1/${images.length}</span>` : ""}
-                </div>
-                <div class="product-details-thumbnails">
-                    ${(images.length > 1 ? images : []).map(function(image, index) { return `<button type="button" class="product-details-thumb${index === 0 ? " is-active" : ""}" data-image-index="${index}" aria-label="Show image ${index + 1}"><img src="${escapeProductHtml(photoAt(product, image, 400))}" alt="" onerror="this.onerror=null;this.src='product-placeholder.svg'"></button>`; }).join("")}
-                </div>
-            </div>
-            <div class="product-details-content">
-                <span class="product-category">${escapeProductHtml(categoryLabel(product.category))}</span>
-                <h2 id="product-details-title">${escapeProductHtml(displayName(product.name))}</h2>
-                <p class="product-details-price">${price > 0 ? "KSh " + price.toLocaleString() : "Ask for price"}</p>
-                ${product.description ? `<p class="product-details-description">${escapeProductHtml(product.description)}</p>` : ""}
-                ${colors.length ? `<fieldset class="colour-choices"><legend>Colour</legend>${colors.map(function(color, index) { return `<label><input type="radio" name="details-colour" value="${escapeProductHtml(color)}"${index === 0 ? " checked" : ""}><span>${escapeProductHtml(displayName(color))}</span></label>`; }).join("")}</fieldset>` : ""}
-                <div class="product-details-actions">
-                    <button type="button" class="save-to-list-button product-details-save" aria-label="Save to My List">Save</button>
-                    <button type="button" class="add-to-cart-button product-details-add">Add to Cart</button>
-                </div>
-            </div>
-        </div>`;
-    panel.classList.add("is-open");
-    document.body.classList.add("product-details-open");
-    const close = function() { panel.classList.remove("is-open"); document.body.classList.remove("product-details-open"); };
-    panel.querySelector(".product-details-close").addEventListener("click", close);
-    panel.onclick = function(event) { if (event.target === panel) close(); };
-    const main = panel.querySelector(".product-details-main-image");
-    let detailsIndex = 0;
-    const showDetailsImage = function(index) {
-        if (!images.length) return;
-        detailsIndex = (index + images.length) % images.length;
-        main.src = images[detailsIndex]; main.alt = product.name;
-        panel.querySelectorAll(".product-details-thumb").forEach(function(item, itemIndex) { item.classList.toggle("is-active", itemIndex === detailsIndex); });
-        const counter = panel.querySelector(".product-details-counter");
-        if (counter) counter.textContent = (detailsIndex + 1) + "/" + images.length;
-    };
-    panel.querySelectorAll(".product-details-thumb").forEach(function(button) {
-        button.addEventListener("click", function() { showDetailsImage(Number(button.dataset.imageIndex)); });
-    });
-    if (images.length > 1) {
-        enableSwipe(panel.querySelector(".product-details-main"), function() { showDetailsImage(detailsIndex - 1); }, function() { showDetailsImage(detailsIndex + 1); });
-    }
-    panel.querySelector(".product-details-add").addEventListener("click", function(event) {
-        if (addToCart(product.name, panel.querySelector('input[name="details-colour"]:checked')?.value || "")) showAddToCartSuccess(event.currentTarget);
-    });
-    panel.querySelector(".product-details-save").addEventListener("click", function() { addToMyList(product.name); });
-    panel.querySelector(".product-details-close").focus();
-}
-function openProductImage(imageUrl, productName) {
-    let lightbox = document.getElementById("product-lightbox");
-    if (!lightbox) {
-        lightbox = document.createElement("div");
-        lightbox.id = "product-lightbox";
-        lightbox.className = "product-lightbox";
-        lightbox.innerHTML = "<button type=\"button\" class=\"lightbox-close\" aria-label=\"Close image preview\">&times;</button><img alt=\"\"><p></p>";
-        document.body.appendChild(lightbox);
-        lightbox.addEventListener("click", function(event) {
-            if (event.target === lightbox || event.target.classList.contains("lightbox-close")) lightbox.classList.remove("is-open");
-        });
-    }
-    const image = lightbox.querySelector("img");
-    image.src = imageUrl;
-    image.alt = productName;
-    lightbox.querySelector("p").textContent = productName;
-    lightbox.classList.add("is-open");
-    lightbox.querySelector(".lightbox-close").focus();
-}
 
-document.addEventListener("keydown", function(event) {
-    const lightbox = document.getElementById("product-lightbox");
-    if (event.key === "Escape" && lightbox) lightbox.classList.remove("is-open");
-    if (event.key === "Escape") { const details = document.getElementById("product-details-modal"); if (details) { details.classList.remove("is-open"); document.body.classList.remove("product-details-open"); } }
-});
 function getProductImages(product) {
     const images = Array.isArray(product && product.images) ? product.images : [];
     const legacy = product && (product.image_url || product.image);
@@ -1538,8 +1229,9 @@ function createProductCard(product, options) {
             productCard.className =
         "product-card tile " +
         categoryGroup(product.category).slug +
+        (isOnSale(product) ? " on-sale" : "") +
         (Number(product.stock) > 0 ? "" : " is-sold-out");
-    productCard.dataset.price = String(Number(product.price) || 0);
+    productCard.dataset.price = String(productPrice(product));
     productCard.dataset.created = String(new Date(product.created_at || 0).getTime() || 0);
 
 
@@ -1548,7 +1240,7 @@ function createProductCard(product, options) {
 
 
     const price =
-        Number(product.price) || 0;
+        productPrice(product);
 
     const colors =
         Array.isArray(product.colors)
@@ -1577,6 +1269,7 @@ function createProductCard(product, options) {
         <div class="tile-photo product-gallery">
             <span class="tile-fallback" aria-hidden="true">${lineIcon(categoryGroup(product.category).icon)}</span>
             ${photos.length ? `<img class="product-gallery-main is-missing" src="${escapeProductHtml(photoAt(product, photos[0], 400))}" data-original="${escapeProductHtml(photos[0])}" alt="${safeName}" width="400" height="400" loading="lazy" decoding="async" onerror="photoFailed(this)" onload="this.classList.remove('is-missing')">` : ""}
+            ${isOnSale(product) && stock > 0 ? '<span class="sale-badge">-' + Math.round((1 - price / Number(product.price)) * 100) + '%</span>' : ""}
             ${stock <= 0 ? '<span class="stock-badge is-out">Sold out</span>' : stock <= 3 ? '<span class="stock-badge">Only ' + stock + ' left</span>' : ""}
             ${photos.length > 1 ? `
                 <button type="button" class="gallery-nav gallery-prev" aria-label="Previous image">\u2039</button>
@@ -1588,7 +1281,7 @@ function createProductCard(product, options) {
             <h3>${safeName}</h3>
             <p class="tile-options">${colors.length > 1 ? colors.length + " colours" : colors.length === 1 ? escapeProductHtml(displayName(colors[0])) : ""}</p>
             <div class="tile-buy">
-                <p class="tile-price">${hasPrice ? "KSh " + price.toLocaleString() : "Ask for price"}</p>
+                <p class="tile-price${isOnSale(product) ? " is-sale" : ""}">${priceHtml(product)}</p>
                 ${buyButton}
             </div>
         </div>
@@ -1806,385 +1499,16 @@ function renderCatalog(list) {
 // PAYMENT METHOD
 // ==========================================
 
-function updatePaymentMethod() {
-
-    const selected =
-        document.querySelector(
-            'input[name="paymentMethod"]:checked'
-        );
-
-
-    const mpesaPayment =
-        document.getElementById(
-            "mpesa-payment"
-        );
-
-
-    const paymentMade =
-        document.getElementById(
-            "paymentMade"
-        );
-
-
-    if (!selected) {
-        return;
-    }
-
-
-    if (
-        selected.value === "order"
-    ) {
-
-        if (mpesaPayment) {
-
-            mpesaPayment.style.display =
-                "block";
-
-        }
-
-
-        updatePaymentAmount();
-
-    } else {
-
-        if (mpesaPayment) {
-
-            mpesaPayment.style.display =
-                "none";
-
-        }
-
-
-        if (paymentMade) {
-
-            paymentMade.checked =
-                false;
-
-        }
-
-    }
-
-}
 
 
 // ==========================================
 // PAYMENT AMOUNT
 // ==========================================
 
-function updatePaymentAmount() {
-    renderCheckoutSummary();
-
-    const amountElement =
-        document.getElementById(
-            "mpesa-amount"
-        );
-
-
-    const paybillElement =
-        document.getElementById(
-            "mpesa-paybill"
-        );
-
-    const accountElement =
-        document.getElementById(
-            "mpesa-account"
-        );
-
-
-    if (amountElement) {
-
-        amountElement.textContent =
-            getCartTotal().toLocaleString();
-
-    }
-
-
-    if (paybillElement) {
-
-        paybillElement.textContent =
-            MPESA_PAYBILL;
-
-    }
-
-    if (accountElement) {
-
-        accountElement.textContent =
-            MPESA_ACCOUNT;
-
-    }
-
-}
 
 
 // ==========================================
 // PAYMENT RADIO BUTTONS
-// ==========================================
-
-const paymentMethods =
-    document.querySelectorAll(
-        'input[name="paymentMethod"]'
-    );
-
-
-paymentMethods.forEach(function(method) {
-
-    method.addEventListener(
-        "change",
-        function() {
-
-            updatePaymentMethod();
-
-        }
-    );
-
-});
-
-
-// ==========================================
-// ORDER CONFIRMATION
-// ==========================================
-
-// "What happens next" on the confirmation screen.
-function fillConfirmationNextSteps(order) {
-    const callPhone = document.getElementById("confirmation-call-phone");
-    const paymentStep = document.getElementById("confirmation-payment-step");
-    const whatsapp = document.getElementById("confirmation-whatsapp");
-    if (callPhone) callPhone.textContent = order.customerPhone || "your number";
-    if (paymentStep) {
-        paymentStep.textContent = order.paymentMethod === "Pay on Order"
-            ? "We check your M-Pesa payment" + (order.paymentReference ? " (code " + order.paymentReference + ")" : "") + " before sending your order."
-            : "You pay when your order is delivered – check your items before paying.";
-    }
-    if (whatsapp) {
-        const message = "Hello Ray's Enterprise, I have a question about my order " + (order.orderNumber || "") + ".";
-        whatsapp.href = "https://wa.me/254757598447?text=" + encodeURIComponent(message);
-    }
-}
-
-function showOrderConfirmation(order) {
-    hideAllSections();
-    fillConfirmationNextSteps(order || {});
-    scrollToTop();
-
-
-    const confirmation =
-        document.getElementById(
-            "order-confirmation"
-        );
-
-
-    if (!confirmation) {
-        return;
-    }
-
-
-    const orderNumber =
-        document.getElementById(
-            "confirmation-order-number"
-        );
-
-
-    const customerName =
-        document.getElementById(
-            "confirmation-customer-name"
-        );
-
-
-    const customerPhone =
-        document.getElementById(
-            "confirmation-customer-phone"
-        );
-
-
-    const customerLocation =
-        document.getElementById(
-            "confirmation-location"
-        );
-
-
-    const paymentMethod =
-        document.getElementById(
-            "confirmation-payment-method"
-        );
-
-
-    const confirmationStatus =
-        document.getElementById(
-            "confirmation-status"
-        );
-
-
-    const confirmationTotal =
-        document.getElementById(
-            "confirmation-total"
-        );
-
-
-    const confirmationProducts =
-        document.getElementById(
-            "confirmation-products"
-        );
-
-
-    if (orderNumber) {
-
-        orderNumber.textContent =
-            order.orderNumber || ("No." + String(order.id).padStart(3, "0"));
-
-    }
-
-
-    if (customerName) {
-
-        customerName.textContent =
-            order.customerName;
-
-    }
-
-
-    if (customerPhone) {
-
-        customerPhone.textContent =
-            order.customerPhone;
-
-    }
-
-
-    if (customerLocation) {
-
-        customerLocation.textContent =
-            order.customerLocation;
-
-    }
-
-
-    if (paymentMethod) {
-
-        paymentMethod.textContent =
-            order.paymentMethod;
-
-    }
-
-
-    if (confirmationStatus) {
-
-        confirmationStatus.textContent =
-            order.status;
-
-    }
-
-
-    if (confirmationTotal) {
-
-        confirmationTotal.textContent =
-            Number(
-                order.total
-            ).toLocaleString();
-
-    }
-
-
-    if (confirmationProducts) {
-
-        confirmationProducts.innerHTML =
-            "";
-
-
-        if (
-            order.products &&
-            order.products.length > 0
-        ) {
-
-            order.products.forEach(
-                function(product) {
-
-                    const row =
-                        document.createElement(
-                            "div"
-                        );
-
-
-                    row.className =
-                        "confirmation-product";
-
-                    const productImage = document.createElement("img");
-                    productImage.className = "order-product-image";
-                    productImage.src = product.image || product.image_url || (Array.isArray(product.images) && product.images[0]) || "product-placeholder.svg";
-                    productImage.alt = product.name || "Product";
-                    productImage.loading = "lazy";
-                    productImage.onerror = function() { this.onerror = null; this.src = "product-placeholder.svg"; };
-
-
-                    const itemTotal =
-                        Number(product.price) *
-                        Number(product.quantity);
-
-
-                    row.innerHTML = `
-
-                        <div
-                            class="confirmation-product-info"
-                        >
-
-                            <strong>
-                                ${product.name}
-                            </strong>
-
-                            <span>
-                                KSh ${Number(
-                                    product.price
-                                ).toLocaleString()}
-                                ×
-                                ${product.quantity}
-                            </span>
-                            ${product.color ? `<span>Colour: ${product.color}</span>` : ""}
-
-                        </div>
-
-
-                        <strong>
-                            KSh ${itemTotal.toLocaleString()}
-                        </strong>
-
-                    `;
-
-                    row.prepend(productImage);
-
-
-                    confirmationProducts.appendChild(
-                        row
-                    );
-
-                }
-            );
-
-        }
-
-    }
-
-
-    confirmation.style.display =
-        "block";
-
-
-    scrollToTop();
-
-}
-
-
-// ==========================================
-// CONTINUE SHOPPING
-// ==========================================
-
-function continueShopping() {
-
-    showProducts();
-
-}
-
-
-// ==========================================
-// SHOW MY ORDERS
 // ==========================================
 
 function showMyOrders(event) {
@@ -2527,375 +1851,6 @@ function displayMyOrders() {
 // CHECKOUT FORM
 // ==========================================
 
-const checkoutForm =
-    document.getElementById(
-        "checkoutForm"
-    );
-
-
-if (checkoutForm) {
-
-    let checkoutSubmitting = false;
-
-    checkoutForm.addEventListener(
-        "submit",
-        async function(event) {
-
-            event.preventDefault();
-
-            if (checkoutSubmitting) return;
-
-
-                        // CART CHECK
-
-            if (cart.length === 0) {
-
-                showShopToast("Your cart is empty – add a product first.", null, null, "warning");
-
-                return;
-            }
-
-
-            // CUSTOMER DETAILS
-
-            const customerName =
-                document.getElementById(
-                    "customerName"
-                ).value.trim();
-
-
-            const customerPhone =
-                document.getElementById(
-                    "customerPhone"
-                ).value.trim();
-
-
-            const customerLocation =
-                document.getElementById(
-                    "customerLocation"
-                ).value.trim();
-
-
-            const customerNotes =
-                document.getElementById(
-                    "customerNotes"
-                ).value.trim();
-
-
-            // PAYMENT
-
-            const selectedPayment =
-                document.querySelector(
-                    'input[name="paymentMethod"]:checked'
-                );
-
-
-                        if (!selectedPayment) {
-
-                showShopToast("Please choose how you'd like to pay.", null, null, "warning");
-
-                return;
-            }
-
-
-            const paymentMethod =
-                selectedPayment.value;
-
-
-                        // CUSTOMER VALIDATION (messages appear under each field)
-
-            const normalizedPhone = normalizeKenyanPhone(customerPhone);
-            const mpesaCodeInput = document.getElementById("mpesaCode");
-            const mpesaCode = mpesaCodeInput ? mpesaCodeInput.value.trim().toUpperCase().replace(/\s+/g, "") : "";
-            const fieldErrors = {
-                customerName: customerName.length < 2 ? "Please enter your name." : "",
-                customerPhone: !customerPhone
-                    ? "Please enter your phone number."
-                    : !normalizedPhone ? "Please enter a valid Kenyan phone number, e.g. 0712 345 678." : "",
-                customerLocation: customerLocation.length < 3 ? "Please tell us where to deliver (area and building or street)." : "",
-                mpesaCode: paymentMethod === "order" && !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(mpesaCode)
-                    ? "Enter the 10-character code from your M-Pesa SMS, e.g. SLK4H7Q2XZ."
-                    : ""
-            };
-            Object.keys(fieldErrors).forEach(function(fieldId) { setFieldError(fieldId, fieldErrors[fieldId]); });
-            const firstProblem = Object.keys(fieldErrors).find(function(fieldId) { return fieldErrors[fieldId]; });
-            if (firstProblem) {
-                const field = document.getElementById(firstProblem);
-                if (field) {
-                    field.scrollIntoView({ block: "center" });
-                    field.focus({ preventScroll: true });
-                }
-                return;
-            }
-
-
-            // PRODUCTS
-
-            // Validate against the current server inventory instead of the browser cache.
-            // Product records can exceed local storage limits when they include large images.
-            let products;
-            try {
-                const apiUrl = (window.RAYS_API_URL || "").replace(/\/$/, "");
-                const response = await fetch(apiUrl + "/api/products?summary=1", { cache: "no-store" });
-                if (!response.ok) throw new Error("Could not check current inventory.");
-                products = await response.json();
-                if (!Array.isArray(products)) throw new Error("The inventory response was invalid.");
-            } catch (error) {
-                showShopToast("We couldn't check product availability right now. Please try again in a moment.", null, null, "warning");
-                return;
-            }
-
-
-            // STOCK CHECK
-
-            for (
-                let i = 0;
-                i < cart.length;
-                i++
-            ) {
-
-                const cartProduct =
-                    cart[i];
-
-
-                const currentProduct =
-                    products.find(
-                        function(product) {
-
-                            return cartProduct.id != null
-                                ? String(product.id) === String(cartProduct.id)
-                                : product.name === cartProduct.name;
-
-                        }
-                    );
-
-
-                if (!currentProduct) {
-
-                    showShopToast(cartProduct.name +
-                        " is no longer available.", null, null, "warning");
-
-
-                    return;
-                }
-
-
-                const currentStock =
-                    Number(
-                        currentProduct.stock
-                    ) || 0;
-
-
-                if (
-                    cartProduct.quantity >
-                    currentStock
-                ) {
-
-                    showShopToast(cartProduct.name +
-                        " only has " +
-                        currentStock +
-                        " left in stock.", null, null, "warning");
-
-                    loadProducts({ newest: true });
-
-                    return;
-                }
-
-            }
-
-
-            // TOTAL
-
-            const orderTotal =
-                getCartTotal();
-
-
-            
-
-
-            // CREATE ORDER
-
-            const clientRequestId = checkoutForm.dataset.requestId || crypto.randomUUID();
-            checkoutForm.dataset.requestId = clientRequestId;
-            checkoutSubmitting = true;
-            const placeOrderButton = document.getElementById("place-order-button");
-            if (placeOrderButton) {
-                placeOrderButton.disabled = true;
-                placeOrderButton.setAttribute("aria-busy", "true");
-            }
-
-            let order = {
-
-                id:
-                    Date.now(),
-
-                customerName:
-                    customerName,
-
-                                customerPhone:
-                    normalizedPhone,
-
-                mpesaCode:
-                    paymentMethod === "order" ? mpesaCode : "",
-
-                customerLocation:
-                    customerLocation,
-
-                customerNotes:
-                    customerNotes,
-
-                products:
-                    cart.map(
-                        function(product) {
-
-                            return {
-
-                                id: product.id,
-
-                                name:
-                                    product.name,
-
-                                image:
-                                    product.image || product.image_url || (Array.isArray(product.images) && product.images[0]) || "",
-
-                                color:
-                                    product.color || "",
-
-                                price:
-                                    product.price,
-
-                                quantity:
-                                    product.quantity
-
-                            };
-
-                        }
-                    ),
-
-                total:
-                    orderTotal,
-
-                paymentMethod:
-                    paymentMethod === "order"
-                        ? "Pay on Order"
-                        : "Pay on Delivery",
-
-                
-
-                status:
-                    "Pending",
-
-                clientRequestId:
-                    clientRequestId,
-
-                customerEmail:
-                    window.raysCustomerSession?.user?.email || "",
-
-                date:
-                    new Date().toLocaleString()
-
-            };
-
-            // Save to the shared server first. This makes the order visible
-            // to administrators on every signed-in phone and PC.
-            try {
-                const response = await fetch((window.RAYS_API_URL || "").replace(/\/$/, "") + "/api/orders", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(order)
-                });
-                const body = await response.json().catch(function() { return {}; });
-                if (!response.ok) throw new Error(body.error || "Could not save your order.");
-                order = body;
-            } catch (error) {
-                showShopToast(error.message || "Your order could not be sent. Please try again.", null, null, "warning");
-                checkoutSubmitting = false;
-                if (placeOrderButton) {
-                    placeOrderButton.disabled = false;
-                    placeOrderButton.removeAttribute("aria-busy");
-                }
-                return;
-            }
-
-            // Keep a local copy only for the customer's order-history view.
-            const orders =
-                getOrders();
-
-
-            orders.push(order);
-
-
-            saveOrders(orders);
-
-
-            // Update the local cache only as a best-effort convenience.
-            // The server has already applied the authoritative stock update.
-            try {
-                const cachedProducts = getProducts();
-                cart.forEach(function(cartProduct) {
-                    const product = cachedProducts.find(function(item) {
-                        return cartProduct.id != null
-                            ? String(item.id) === String(cartProduct.id)
-                            : item.name === cartProduct.name;
-                    });
-                    if (product) product.stock = Math.max(0, Number(product.stock) - Number(cartProduct.quantity));
-                });
-                saveProducts(cachedProducts);
-            } catch (storageError) {
-                console.warn("Order completed; local stock cache could not be updated.", storageError);
-            }
-
-
-            // CLEAR CART
-
-            cart = [];
-
-
-            displayCart();
-
-
-            // RESET FORM
-
-            checkoutForm.reset();
-            delete checkoutForm.dataset.requestId;
-            checkoutSubmitting = false;
-            if (placeOrderButton) {
-                placeOrderButton.disabled = false;
-                placeOrderButton.removeAttribute("aria-busy");
-            }
-
-
-            // HIDE MPESA
-
-            const mpesaPayment =
-                document.getElementById(
-                    "mpesa-payment"
-                );
-
-
-            if (mpesaPayment) {
-
-                mpesaPayment.style.display =
-                    "none";
-
-            }
-
-
-            // REFRESH PRODUCTS
-
-            loadProducts({ newest: true });
-
-
-            // SHOW RECEIPT
-
-            showOrderConfirmation(
-                order
-            );
-
-        }
-    );
-
-}
 
 
 function getMyList() {
@@ -3096,7 +2051,6 @@ displayMyList();
 
 displayCart();
 
-updatePaymentMethod();
 
 
 // Copy buttons for the Paybill and account numbers.
@@ -3114,32 +2068,7 @@ document.addEventListener("click", function(event) {
     }
 });
 
-// Clear a checkout field's error as soon as the customer edits it.
-["customerName", "customerPhone", "customerLocation", "mpesaCode"].forEach(function(fieldId) {
-    const field = document.getElementById(fieldId);
-    if (field) field.addEventListener("input", function() { setFieldError(fieldId, ""); });
-});
 
-function showAddToCartSuccess(button) {
-    const topCartLink = document.querySelector("a[href=\"#cart\"]");
-    if (topCartLink) { topCartLink.classList.remove("is-bouncing"); void topCartLink.offsetWidth; topCartLink.classList.add("is-bouncing"); }
-    const cartCount = document.getElementById("cart-item-count");
-    button.classList.remove("is-added");
-    void button.offsetWidth;
-    button.classList.add("is-added");
-    button.textContent = button.dataset.done || "✓ Added to Cart";
-    showShopToast("Added to cart", "View cart", function() { showCart(); });
-    if (cartCount) {
-        cartCount.classList.remove("cart-count-pop");
-        void cartCount.offsetWidth;
-        cartCount.classList.add("cart-count-pop");
-    }
-    clearTimeout(button._successTimer);
-    button._successTimer = setTimeout(function() {
-        button.classList.remove("is-added");
-        button.textContent = button.dataset.label || "Add to Cart";
-    }, 1600);
-}
 
 
 

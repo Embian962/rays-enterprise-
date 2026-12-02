@@ -5,6 +5,8 @@ import crypto from "crypto";
 import express from "express";
 import pg from "pg";
 import sharp from "sharp";
+import { ensureAccountSchema, setupAccounts } from "./accounts.js";
+import { ensureSettingsSchema, setupDailySummary } from "./daily-summary.js";
 
 const { Pool } = pg;
 const app = express();
@@ -49,6 +51,7 @@ const ensureProductSchema = async () => {
       ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS sale_price NUMERIC(12, 2),
+      ADD COLUMN IF NOT EXISTS description TEXT,
       ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   `);
@@ -177,6 +180,42 @@ const ensureSharedDataSchema = async () => {
     )
   `);
   await pool.query("CREATE INDEX IF NOT EXISTS receipts_created_at_index ON receipts (created_at DESC)");
+
+  // What the shop pays for its goods. The cost at the time of a sale is kept with
+  // the sale, so profit stays right when buying prices change later.
+  await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS cost_price NUMERIC(12, 2) CHECK (cost_price >= 0)");
+  await pool.query("ALTER TABLE offline_sale_items ADD COLUMN IF NOT EXISTS unit_cost NUMERIC(12, 2)");
+  await pool.query("ALTER TABLE offline_sales ADD COLUMN IF NOT EXISTS client_request_id TEXT UNIQUE");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS item_costs JSONB");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'delivery', ADD COLUMN IF NOT EXISTS delivery_area TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12, 2) NOT NULL DEFAULT 0");
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS purchases (
+      id BIGSERIAL PRIMARY KEY,
+      supplier TEXT NOT NULL DEFAULT '',
+      payment_method TEXT NOT NULL DEFAULT 'Cash',
+      notes TEXT NOT NULL DEFAULT '',
+      total NUMERIC(12, 2) NOT NULL CHECK (total >= 0),
+      purchased_on DATE NOT NULL,
+      client_request_id TEXT UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS purchase_items (
+      id BIGSERIAL PRIMARY KEY,
+      purchase_id BIGINT NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+      product_id BIGINT NOT NULL,
+      product_name TEXT NOT NULL,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      unit_cost NUMERIC(12, 2) NOT NULL CHECK (unit_cost >= 0),
+      line_total NUMERIC(12, 2) NOT NULL CHECK (line_total >= 0)
+    )
+  `);
+  await pool.query("CREATE INDEX IF NOT EXISTS purchases_purchased_on_index ON purchases (purchased_on DESC)");
+  await pool.query("CREATE INDEX IF NOT EXISTS purchase_items_purchase_id_index ON purchase_items (purchase_id)");
+  // Supabase opens new tables to its public key unless this is on. This server
+  // owns the tables, so it is not affected.
+  for (const table of ["purchases", "purchase_items"]) await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
 };
 const allowedOrigins = new Set([
   ...(process.env.FRONTEND_ORIGIN || "").split(",").map(origin => origin.trim()).filter(Boolean),
@@ -229,7 +268,7 @@ const lightOrderProducts = `(
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(orders.products) = 'array' THEN orders.products ELSE '[]'::jsonb END) WITH ORDINALITY AS items(item, position)
 ) AS products`;
 const ORDER_FIELDS = `id, order_number, customer_name, customer_email, customer_phone, customer_location, customer_notes, total,
-  payment_method, payment_status, payment_reference, status, created_at, completed_at, ${lightOrderProducts}`;
+  payment_method, payment_status, payment_reference, status, created_at, completed_at, delivery_method, delivery_area, delivery_fee, ${lightOrderProducts}`;
 const serializeOrderProducts = products => (Array.isArray(products) ? products : []).map(product => {
   const id = encodeURIComponent(product.id || product.productId || "");
   const imagePath = index => id ? `/api/products/${id}/images/${index}` : "";
@@ -251,6 +290,9 @@ const serializeOrder = order => ({
   customerNotes: order.customer_notes || "",
   products: serializeOrderProducts(order.products),
   total: Number(order.total),
+  deliveryMethod: order.delivery_method || "delivery",
+  deliveryArea: order.delivery_area || "",
+  deliveryFee: Number(order.delivery_fee) || 0,
   paymentMethod: order.payment_method,
   paymentStatus: order.payment_status,
   paymentReference: order.payment_reference || "",
@@ -269,57 +311,19 @@ const serializeReview = review => ({
   date: formatBusinessDate(review.created_at),
   createdAt: review.created_at
 });
-const encodeTokenPart = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 const signToken = value => crypto.createHmac("sha256", process.env.ADMIN_SESSION_SECRET || "").update(value).digest("base64url");
 const safeEqual = (left, right) => {
   const leftBuffer = Buffer.from(left || "");
   const rightBuffer = Buffer.from(right || "");
   return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 };
-const createAdminToken = () => {
-  const header = encodeTokenPart({ alg: "HS256", typ: "JWT" });
-  const payload = encodeTokenPart({ role: "admin", exp: Math.floor(Date.now() / 1000) + 60 * 60 * 8 });
-  const unsignedToken = `${header}.${payload}`;
-  return `${unsignedToken}.${signToken(unsignedToken)}`;
-};
-const hasValidAdminToken = token => {
-  if (!process.env.ADMIN_SESSION_SECRET || !token) return false;
-  const [header, payload, signature] = token.split(".");
-  if (!header || !payload || !signature || !safeEqual(signature, signToken(`${header}.${payload}`))) return false;
-  try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return claims.role === "admin" && Number(claims.exp) > Math.floor(Date.now() / 1000);
-  } catch {
-    return false;
-  }
-};
-const isAdmin = (req, res, next) => {
-  const authHeader = req.get("authorization");
-  const token = String(authHeader || req.get("x-admin-token") || "").replace(/^Bearer\s+/i, "");
-  const xAdminKey = req.get("x-admin-key");
-  const legacyApiKeyIsValid = process.env.ADMIN_API_KEY && safeEqual(String(xAdminKey || ""), process.env.ADMIN_API_KEY);
-
-  if (process.env.DEBUG_ADMIN_LOGIN === "true") {
-    try {
-      console.debug("isAdmin check:", {
-        authHeaderPresent: !!authHeader,
-        authHeaderLength: authHeader ? authHeader.length : 0,
-        tokenLength: token ? token.length : 0,
-        xAdminKeyPresent: !!xAdminKey,
-        xAdminKeyLength: xAdminKey ? String(xAdminKey).length : 0,
-        expectedApiKeyPresent: !!process.env.ADMIN_API_KEY,
-        legacyApiKeyIsValid
-      });
-    } catch (e) {
-      /* ignore logging errors */
-    }
-  }
-
-  if (!hasValidAdminToken(token) && !legacyApiKeyIsValid) {
-    return res.status(401).json({ error: "Admin authorization is required." });
-  }
-
-  next();
+// Links in emails and invitations point to the site the owner is using, if it is
+// one of ours.
+const SITE = "https://rays-enterprise-sw87.vercel.app";
+const siteAddress = req => {
+  const origin = String(req?.get("origin") || "");
+  if (allowedOrigins.has(origin)) return origin;
+  return process.env.NODE_ENV === "production" ? SITE : (process.env.FRONTEND_ORIGIN || SITE).split(",")[0].trim();
 };
 
 // Render hosts the API, while Vercel hosts the storefront. This makes a visit
@@ -365,44 +369,40 @@ const recordLoginFailure = req => {
   for (const key of [loginClientKey(req), "*"]) loginFailures.set(key, [...recentFailures(key), Date.now()]);
 };
 
-app.post("/api/admin/login", (req, res) => {
-  const waitMinutes = loginBlockedFor(req);
-  if (waitMinutes) {
-    return res.status(429).json({ error: `Too many wrong sign-in attempts. Please wait ${waitMinutes} minute${waitMinutes === 1 ? "" : "s"} and try again.` });
+const clearLoginFailures = req => loginFailures.delete(loginClientKey(req));
+const { isAdmin, isManager, isOwner } = setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, loginBlockedFor, recordLoginFailure, clearLoginFailures, siteAddress });
+
+// What a product is sold for: the sale price, when there is a real one.
+const sellingPrice = product => {
+  const price = Number(product.price) || 0;
+  const sale = Number(product.sale_price) || 0;
+  return sale > 0 && sale < price ? sale : price;
+};
+
+// The details of a product as typed in the admin. What is not sent stays as it was.
+function readProduct(body, current = {}) {
+  const wrong = message => Object.assign(new Error(message), { status: 400, expose: true });
+  const name = String(body.name ?? current.name ?? "").replace(/\s+/g, " ").trim();
+  const price = Number(body.price ?? current.price);
+  const stock = Number(body.stock ?? current.stock ?? 0);
+  const asked = body.salePrice === undefined ? current.sale_price : body.salePrice;
+  const salePrice = asked === null || asked === undefined || asked === "" || Number(asked) === 0 ? null : Number(asked);
+  if (!name || name.length > 200) throw wrong("Enter the product's name.");
+  if (!Number.isFinite(price) || price < 0 || price > 99_999_999 || body.price === "") throw wrong("Enter a price of zero or more.");
+  if (!Number.isInteger(stock) || stock < 0 || stock > 1_000_000) throw wrong("Stock must be a whole number of zero or more.");
+  if (salePrice !== null && !(salePrice > 0 && salePrice < price)) {
+    // Only an old sale price that no longer fits is dropped quietly.
+    if (body.salePrice !== undefined) throw wrong("The sale price must be lower than the normal price.");
   }
-  const { username, password } = req.body || {};
-  const suppliedUsername = String(username || "").trim();
-  // Treat passwords as exact strings; whitespace may be intentional.
-  const suppliedPassword = String(password || "");
-
-  if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD || !process.env.ADMIN_SESSION_SECRET) {
-    return res.status(503).json({ error: "Admin sign-in is not configured yet." });
-  }
-
-  const expectedUsername = String(process.env.ADMIN_USERNAME);
-  const expectedPassword = String(process.env.ADMIN_PASSWORD);
-
-  const usernameMatches = safeEqual(suppliedUsername, expectedUsername);
-  const passwordMatches = safeEqual(suppliedPassword, expectedPassword);
-
-  if (!usernameMatches || !passwordMatches) {
-    if (process.env.DEBUG_ADMIN_LOGIN === "true") {
-      console.warn("Admin login failed:", {
-        suppliedUsernameLength: suppliedUsername.length,
-        suppliedPasswordLength: suppliedPassword.length,
-        expectedUsernameLength: expectedUsername.length,
-        expectedPasswordLength: expectedPassword.length,
-        usernameMatches,
-        passwordMatches
-      });
-    }
-    recordLoginFailure(req);
-    return res.status(401).json({ error: "Incorrect username or password." });
-  }
-
-  loginFailures.delete(loginClientKey(req));
-  res.json({ token: createAdminToken(), expiresIn: 60 * 60 * 8 });
-});
+  return {
+    name, price, stock,
+    salePrice: salePrice !== null && salePrice > 0 && salePrice < price ? salePrice : null,
+    category: String(body.category ?? current.category ?? "").trim() || "uncategorized",
+    colors: (Array.isArray(body.colors) ? body.colors : current.colors || []).map(color => String(color).trim()).filter(Boolean).slice(0, 40),
+    featured: Boolean(body.featured ?? current.featured),
+    description: String(body.description ?? current.description ?? "").trim().slice(0, 3000)
+  };
+}
 
 const normalizeProductImages = (images, image, imageUrl) => {
   const existing = Array.isArray(images) ? images : [];
@@ -583,7 +583,7 @@ function forgetCatalog() {
 
 async function readCatalog() {
   const { rows } = await pool.query(`
-    SELECT id, name, price, stock, category, colors, featured, sale_price, created_at, updated_at,
+    SELECT id, name, price, stock, category, colors, featured, sale_price, COALESCE(description, '') AS description, created_at, updated_at,
       concat_ws('|', updated_at, octet_length(image), octet_length(image_url), pg_column_size(images)) AS photo_key
     FROM products ORDER BY created_at DESC, id DESC
   `);
@@ -703,6 +703,22 @@ app.get("/api/products", asyncRoute(async (req, res) => {
   res.json(products);
 }));
 
+// Which products sold most in the last 60 days. Only their order is public, not
+// how many were sold.
+let bestSellers = null;
+app.get("/api/best-sellers", asyncRoute(async (_req, res) => {
+  if (!bestSellers || Date.now() - bestSellers.at > 10 * 60_000) {
+    const { rows } = await pool.query(`SELECT id FROM (
+        SELECT i.product_id::text AS id, i.quantity::numeric AS quantity FROM offline_sale_items i JOIN offline_sales s ON s.id=i.sale_id WHERE s.created_at > NOW() - INTERVAL '60 days'
+        UNION ALL
+        SELECT item->>'id', CASE WHEN item->>'quantity' ~ '^[0-9]+$' THEN (item->>'quantity')::numeric ELSE 0 END
+        FROM orders, jsonb_array_elements(CASE WHEN jsonb_typeof(products)='array' THEN products ELSE '[]'::jsonb END) item WHERE status <> 'Cancelled' AND created_at > NOW() - INTERVAL '60 days'
+      ) sold WHERE id IS NOT NULL GROUP BY id ORDER BY SUM(quantity) DESC, id LIMIT 40`);
+    bestSellers = { at: Date.now(), ids: rows.map(row => row.id) };
+  }
+  res.set("Cache-Control", "no-cache").set("Vercel-CDN-Cache-Control", "public, max-age=600, stale-while-revalidate=86400").json(bestSellers.ids);
+}));
+
 // One photo of a product. ?w=400 gives the small version used on product cards.
 app.get("/api/products/:id/images/:index", asyncRoute(async (req, res) => {
   const index = Number(req.params.index);
@@ -762,8 +778,9 @@ app.get("/api/products/:id/images/:index", asyncRoute(async (req, res) => {
 }));
 
 
-app.post("/api/products", isAdmin, asyncRoute(async (req, res) => {
-  const { name, price, stock, category, colors = [], image, images = [], featured = false, salePrice = null } = req.body;
+app.post("/api/products", isManager, asyncRoute(async (req, res) => {
+  const { image, images = [] } = req.body;
+  const product = readProduct(req.body);
   const imageSources = normalizeProductImages(images, image);
   const productImages = [];
   for (const source of imageSources) productImages.push(await uploadProductImage(source));
@@ -771,16 +788,17 @@ app.post("/api/products", isAdmin, asyncRoute(async (req, res) => {
   const primaryIndex = imageSources.indexOf(primarySource);
   const storedPrimaryImage = primaryIndex >= 0 ? productImages[primaryIndex] : productImages[0] || "";
   const { rows } = await pool.query(
-    "INSERT INTO products (name, price, stock, category, colors, image, images, featured, sale_price) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
-    [name, price, stock, category, JSON.stringify(colors), storedPrimaryImage, JSON.stringify(productImages), featured, salePrice]
+    "INSERT INTO products (name, price, stock, category, colors, image, images, featured, sale_price, description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+    [product.name, product.price, product.stock, product.category, JSON.stringify(product.colors), storedPrimaryImage, JSON.stringify(productImages), product.featured, product.salePrice, product.description]
   );
   res.status(201).json(publicProduct(rows[0]));
 }));
 
-app.put("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
-  const { name, price, stock, category, colors = [], image, images, featured = false, salePrice = null, clearImages = false } = req.body;
+app.put("/api/products/:id", isManager, asyncRoute(async (req, res) => {
+  const { image, images, clearImages = false } = req.body;
   const { rows: current } = await pool.query("SELECT * FROM products WHERE id=$1", [req.params.id]);
   if (!current[0]) return res.status(404).json({ error: "Product not found." });
+  const product = readProduct(req.body, current[0]);
   const storedImages = storedPhotos(current[0]);
   const sentImages = normalizeProductImages(images, image);
   // The admin page can save before its photos have loaded. An empty list only
@@ -795,14 +813,14 @@ app.put("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
   }
   const primaryImage = productImages[0] || "";
   const { rows } = await pool.query(
-    "UPDATE products SET name=$1, price=$2, stock=$3, category=$4, colors=$5, image=$6, image_url=NULL, images=$7, featured=$8, sale_price=$9, updated_at=NOW() WHERE id=$10 RETURNING *",
-    [name, price, stock, category, JSON.stringify(colors), primaryImage, JSON.stringify(productImages), featured, salePrice, req.params.id]
+    "UPDATE products SET name=$1, price=$2, stock=$3, category=$4, colors=$5, image=$6, image_url=NULL, images=$7, featured=$8, sale_price=$9, description=$10, updated_at=NOW() WHERE id=$11 RETURNING *",
+    [product.name, product.price, product.stock, product.category, JSON.stringify(product.colors), primaryImage, JSON.stringify(productImages), product.featured, product.salePrice, product.description, req.params.id]
   );
   if (!rows[0]) return res.status(404).json({ error: "Product not found." });
   res.json(publicProduct(rows[0]));
 }));
 
-app.post("/api/admin/migrate-images", isAdmin, asyncRoute(async (req, res) => {
+app.post("/api/admin/migrate-images", isOwner, asyncRoute(async (req, res) => {
   if (!r2 && (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.SUPABASE_URL)) return res.status(503).json({ error: "Photo storage is not configured." });
   const requestedLimit = Number(req.body?.limit);
   const limit = Math.min(Math.max(Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 10, 1), 25);
@@ -847,7 +865,7 @@ app.post("/api/admin/migrate-images", isAdmin, asyncRoute(async (req, res) => {
   }
   res.json({ migratedProducts, migratedImages, leftForLater, lastId, remainingProducts: Math.max(0, waiting.length - limit) });
 }));
-app.delete("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
+app.delete("/api/products/:id", isManager, asyncRoute(async (req, res) => {
   const result = await pool.query("DELETE FROM products WHERE id=$1", [req.params.id]);
   if (!result.rowCount) return res.status(404).json({ error: "Product not found." });
   res.status(204).end();
@@ -855,14 +873,18 @@ app.delete("/api/products/:id", isAdmin, asyncRoute(async (req, res) => {
 
 // Customers can refresh only an order that matches the phone number used when
 // it was placed. This keeps order status available without exposing all orders.
-app.get("/api/offline-sales", isAdmin, asyncRoute(async (_req, res) => {
+app.get("/api/offline-sales", isManager, asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(`SELECT s.*, COALESCE(json_agg(i ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL), '[]') AS items FROM offline_sales s LEFT JOIN offline_sale_items i ON i.sale_id=s.id GROUP BY s.id ORDER BY s.created_at DESC`);
   res.json(rows);
 }));
 
 app.post("/api/offline-sales", isAdmin, asyncRoute(async (req, res) => {
-  const { customerName = "", customerPhone = "", notes = "", paymentMethod = "Cash", items = [] } = req.body || {};
-  if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: "Add at least one product to the sale." });
+  const { customerName = "", customerPhone = "", notes = "", paymentMethod = "Cash", items = [], clientRequestId = "", servedBy = "" } = req.body || {};
+  if (!Array.isArray(items) || !items.length || items.length > 200) return res.status(400).json({ error: "Add at least one product to the sale." });
+  const requestId = String(clientRequestId || "").trim().slice(0, 100) || null;
+  const savedBefore = async () => requestId && (await pool.query("SELECT * FROM offline_sales WHERE client_request_id=$1", [requestId])).rows[0];
+  const earlier = await savedBefore();
+  if (earlier) return res.json({ ...earlier, items: [], receipt: await makeReceipt(pool, "offline", earlier.id) });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -871,29 +893,218 @@ app.post("/api/offline-sales", isAdmin, asyncRoute(async (req, res) => {
       const productId = Number(item.productId || item.id);
       const quantity = Math.floor(Number(item.quantity));
       if (!Number.isInteger(productId) || quantity < 1) throw new Error("Each sale item needs a valid product and quantity.");
-      const result = await client.query("SELECT id, name, price, stock FROM products WHERE id=$1 FOR UPDATE", [productId]);
+      const result = await client.query("SELECT id, name, price, sale_price, stock, cost_price FROM products WHERE id=$1 FOR UPDATE", [productId]);
       if (!result.rows[0]) throw new Error(`Product ${productId} was not found.`);
       const product = result.rows[0];
       const shortage = Math.max(quantity - Number(product.stock || 0), 0);
       const decrement = Math.min(quantity, Number(product.stock || 0));
       if (decrement) await client.query("UPDATE products SET stock=stock-$1, updated_at=NOW() WHERE id=$2", [decrement, productId]);
-      const unitPrice = Number(item.unitPrice ?? product.price) || 0;
-      normalized.push({ productId, productName: product.name, quantity, unitPrice, shortage, lineTotal: quantity * unitPrice });
+      const unitPrice = Number(item.unitPrice ?? sellingPrice(product)) || 0;
+      if (unitPrice < 0) throw new Error("A selling price can't be less than zero.");
+      normalized.push({ productId, productName: product.name, quantity, unitPrice, shortage, lineTotal: quantity * unitPrice, unitCost: product.cost_price });
     }
     const total = normalized.reduce((sum, item) => sum + item.lineTotal, 0);
-    const sale = await client.query("INSERT INTO offline_sales (customer_name, customer_phone, notes, total, payment_method) VALUES ($1,$2,$3,$4,$5) RETURNING *", [String(customerName).trim(), String(customerPhone).trim(), String(notes).trim(), total, String(paymentMethod).trim() || "Cash"]);
-    for (const item of normalized) await client.query("INSERT INTO offline_sale_items (sale_id, product_id, product_name, quantity, unit_price, shortage, line_total) VALUES ($1,$2,$3,$4,$5,$6,$7)", [sale.rows[0].id, item.productId, item.productName, item.quantity, item.unitPrice, item.shortage, item.lineTotal]);
+    const sale = await client.query("INSERT INTO offline_sales (customer_name, customer_phone, notes, total, payment_method, client_request_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", [String(customerName).trim(), String(customerPhone).trim(), String(notes).trim(), total, String(paymentMethod).trim() || "Cash", requestId]);
+    for (const item of normalized) await client.query("INSERT INTO offline_sale_items (sale_id, product_id, product_name, quantity, unit_price, shortage, line_total, unit_cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [sale.rows[0].id, item.productId, item.productName, item.quantity, item.unitPrice, item.shortage, item.lineTotal, item.unitCost]);
+    const receipt = await makeReceipt(client, "offline", sale.rows[0].id, servedBy);
     await client.query("COMMIT");
-    res.status(201).json({ ...sale.rows[0], items: normalized });
-  } catch (error) { await client.query("ROLLBACK"); res.status(409).json({ error: error.message }); }
+    res.status(201).json({ ...sale.rows[0], items: normalized.map(({ unitCost: _cost, ...item }) => item), receipt });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    const saved = error.code === "23505" && await savedBefore();
+    if (saved) return res.json({ ...saved, items: [], receipt: await makeReceipt(pool, "offline", saved.id) });
+    res.status(409).json({ error: error.message });
+  }
   finally { client.release(); }
 }));
+const badRequest = message => Object.assign(new Error(message), { status: 400, expose: true });
+const moneyInput = (value, label) => {
+  const number = Number(value);
+  if (value === "" || value === null || value === undefined || !Number.isFinite(number) || number < 0 || number > 99_999_999) throw badRequest(`${label} must be zero or more.`);
+  return Math.round(number * 100) / 100;
+};
+
+// Stock and buying price of one product. Nothing else about it is touched.
+app.patch("/api/products/:id/stock", isManager, asyncRoute(async (req, res) => {
+  const { stock, costPrice } = req.body || {};
+  const set = [];
+  const values = [];
+  if (stock !== undefined) {
+    if (!Number.isInteger(stock) || stock < 0 || stock > 1_000_000) throw badRequest("Stock must be a whole number of zero or more.");
+    values.push(stock); set.push(`stock=$${values.length}`);
+  }
+  if (costPrice !== undefined) {
+    values.push(costPrice === null ? null : moneyInput(costPrice, "The buying price")); set.push(`cost_price=$${values.length}`);
+  }
+  if (!set.length) throw badRequest("Nothing to save.");
+  values.push(Number(req.params.id) || 0);
+  const { rows } = await pool.query(`UPDATE products SET ${set.join(", ")}, updated_at=NOW() WHERE id=$${values.length} RETURNING id, stock, cost_price`, values);
+  if (!rows[0]) return res.status(404).json({ error: "Product not found." });
+  res.json({ id: rows[0].id, stock: Number(rows[0].stock), costPrice: rows[0].cost_price === null ? null : Number(rows[0].cost_price) });
+}));
+
+// Buying prices are only ever sent to a signed-in admin, never with the product list.
+app.get("/api/admin/costs", isManager, asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query("SELECT id, cost_price FROM products WHERE cost_price IS NOT NULL");
+  res.set("Cache-Control", "no-store").json(Object.fromEntries(rows.map(row => [row.id, Number(row.cost_price)])));
+}));
+
+const purchaseList = (where, values) => pool.query(`
+  SELECT p.id, p.supplier, p.payment_method, p.notes, p.total::float AS total, to_char(p.purchased_on, 'YYYY-MM-DD') AS purchased_on, p.created_at,
+    COALESCE(json_agg(json_build_object('productId', i.product_id, 'name', i.product_name, 'quantity', i.quantity, 'unitCost', i.unit_cost, 'lineTotal', i.line_total) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL), '[]') AS items
+  FROM purchases p LEFT JOIN purchase_items i ON i.purchase_id = p.id ${where} GROUP BY p.id ORDER BY p.purchased_on DESC, p.id DESC LIMIT 1000`, values).then(result => result.rows);
+
+app.get("/api/purchases", isManager, asyncRoute(async (_req, res) => {
+  res.json(await purchaseList("", []));
+}));
+
+// Goods bought for the shop: adds them to stock and remembers what they cost.
+app.post("/api/purchases", isManager, asyncRoute(async (req, res) => {
+  const { supplier = "", paymentMethod = "Cash", notes = "", purchasedOn = "", items = [], clientRequestId = "" } = req.body || {};
+  if (!Array.isArray(items) || !items.length || items.length > 200) throw badRequest("Add at least one product to the purchase.");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(purchasedOn) && !Number.isNaN(Date.parse(purchasedOn)) ? purchasedOn : "";
+  if (!day || day > nairobiDay(new Date())) throw badRequest("Choose the day you bought the goods. It can't be in the future.");
+  const lines = items.map(item => {
+    const productId = Number(item?.productId);
+    const quantity = Number(item?.quantity);
+    if (!Number.isSafeInteger(productId) || productId < 1 || !Number.isInteger(quantity) || quantity < 1 || quantity > 100_000) throw badRequest("Each item needs a product and a whole quantity.");
+    return { productId, quantity, unitCost: moneyInput(item.unitCost, "The buying price") };
+  }).sort((a, b) => a.productId - b.productId);
+  if (new Set(lines.map(line => line.productId)).size !== lines.length) throw badRequest("The same product is in the list twice.");
+  const requestId = String(clientRequestId || "").trim().slice(0, 100) || null;
+  if (requestId) {
+    const saved = (await purchaseList("WHERE p.client_request_id=$1", [requestId]))[0];
+    if (saved) return res.json(saved);
+  }
+  const client = await pool.connect();
+  let id;
+  try {
+    await client.query("BEGIN");
+    const total = lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+    const purchase = await client.query(
+      "INSERT INTO purchases (supplier, payment_method, notes, total, purchased_on, client_request_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [String(supplier).trim().slice(0, 160), String(paymentMethod).trim().slice(0, 40) || "Cash", String(notes).trim().slice(0, 1000), total, day, requestId]
+    );
+    id = purchase.rows[0].id;
+    for (const line of lines) {
+      const product = (await client.query("UPDATE products SET stock=stock+$1, cost_price=$2, updated_at=NOW() WHERE id=$3 RETURNING name", [line.quantity, line.unitCost, line.productId])).rows[0];
+      if (!product) throw badRequest("One of the products no longer exists. Refresh the page and try again.");
+      await client.query("INSERT INTO purchase_items (purchase_id, product_id, product_name, quantity, unit_cost, line_total) VALUES ($1,$2,$3,$4,$5,$6)", [id, line.productId, product.name, line.quantity, line.unitCost, line.quantity * line.unitCost]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (error.code !== "23505" || !requestId) throw error;
+    id = (await pool.query("SELECT id FROM purchases WHERE client_request_id=$1", [requestId])).rows[0]?.id;
+  } finally {
+    client.release();
+  }
+  res.status(201).json((await purchaseList("WHERE p.id=$1", [id]))[0]);
+}));
+
+// For a purchase saved by mistake: takes the goods out of stock again.
+app.delete("/api/purchases/:id", isManager, asyncRoute(async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const id = Number(req.params.id) || 0;
+    const found = await client.query("SELECT id FROM purchases WHERE id=$1 FOR UPDATE", [id]);
+    if (!found.rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Purchase not found." }); }
+    await client.query("UPDATE products p SET stock=GREATEST(p.stock - i.quantity, 0), updated_at=NOW() FROM purchase_items i WHERE i.purchase_id=$1 AND i.product_id=p.id", [id]);
+    await client.query("DELETE FROM purchases WHERE id=$1", [id]);
+    await client.query("COMMIT");
+    res.status(204).end();
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
+// ---------- Reports ----------
+const nairobiDay = value => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Everything sold between two days (both included): in-shop sales, and online
+// orders on the day they were completed.
+async function buildSalesReport(from, to) {
+  const range = [new Date(`${from}T00:00:00+03:00`).toISOString(), new Date(Date.parse(`${to}T00:00:00+03:00`) + DAY_MS).toISOString()];
+  const [shop, online] = await Promise.all([
+    pool.query(`SELECT s.id, s.customer_name, s.payment_method, s.total, s.created_at AS at,
+        json_agg(json_build_object('id', i.product_id, 'name', i.product_name, 'quantity', i.quantity, 'price', i.unit_price, 'cost', i.unit_cost) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL) AS items
+      FROM offline_sales s LEFT JOIN offline_sale_items i ON i.sale_id=s.id WHERE s.created_at >= $1 AND s.created_at < $2 GROUP BY s.id`, range),
+    pool.query(`SELECT id, order_number, customer_name, payment_method, total, COALESCE(completed_at, created_at) AS at, item_costs, delivery_fee,
+        (SELECT jsonb_agg(jsonb_build_object('id', item->'id', 'name', item->'name', 'quantity', item->'quantity', 'price', item->'price'))
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(products)='array' THEN products ELSE '[]'::jsonb END) item) AS items
+      FROM orders WHERE status='Completed' AND COALESCE(completed_at, created_at) >= $1 AND COALESCE(completed_at, created_at) < $2`, range)
+  ]);
+  const line = (item, cost) => {
+    const quantity = Number(item.quantity) || 0;
+    const price = Number(item.price) || 0;
+    return { id: String(item.id ?? ""), name: item.name || "Product", quantity, price, total: quantity * price, cost: cost === null || cost === undefined ? null : Number(cost) };
+  };
+  const sales = [
+    ...shop.rows.map(row => ({ channel: "In-shop", sourceType: "offline", sourceId: Number(row.id), reference: `Sale #${row.id}`, customer: row.customer_name || "Walk-in customer", payment: row.payment_method, total: Number(row.total), at: row.at, items: (row.items || []).map(item => line(item, item.cost)) })),
+    ...online.rows.map(row => ({ channel: "Online", sourceType: "online", sourceId: Number(row.id), reference: `Order No.${String(row.order_number || row.id).padStart(3, "0")}`, customer: row.customer_name, payment: row.payment_method, total: Number(row.total), delivery: Number(row.delivery_fee) || 0, at: row.at, items: (row.items || []).map(item => line(item, row.item_costs?.[item.id])) }))
+  ].map(sale => ({ ...sale, day: nairobiDay(sale.at) })).sort((a, b) => new Date(b.at) - new Date(a.at));
+
+  const days = [];
+  for (let time = Date.parse(`${from}T12:00:00+03:00`); time <= Date.parse(`${to}T12:00:00+03:00`); time += DAY_MS) days.push({ day: nairobiDay(time), total: 0, count: 0 });
+  const byDay = new Map(days.map(entry => [entry.day, entry]));
+  const payments = {};
+  const products = new Map();
+  const totals = { sales: 0, delivery: 0, count: sales.length, inShop: 0, online: 0, items: 0, costKnownSales: 0, cost: 0 };
+  for (const sale of sales) {
+    totals.sales += sale.total;
+    totals.delivery += sale.delivery || 0;
+    totals[sale.channel === "Online" ? "online" : "inShop"] += sale.total;
+    payments[sale.payment] = (payments[sale.payment] || 0) + sale.total;
+    const day = byDay.get(sale.day);
+    if (day) { day.total += sale.total; day.count++; }
+    for (const item of sale.items) {
+      totals.items += item.quantity;
+      const key = item.id || item.name;
+      const product = products.get(key) || { id: item.id, name: item.name, quantity: 0, total: 0, costKnownSales: 0, cost: 0 };
+      product.quantity += item.quantity;
+      product.total += item.total;
+      if (item.cost !== null) {
+        product.costKnownSales += item.total; product.cost += item.cost * item.quantity;
+        totals.costKnownSales += item.total; totals.cost += item.cost * item.quantity;
+      }
+      products.set(key, product);
+    }
+  }
+  return {
+    from, to,
+    // Profit counts only goods whose buying price is known; the rest is reported as such.
+    totals: { ...totals, profit: totals.costKnownSales - totals.cost, costUnknownSales: Math.max(0, totals.sales - totals.delivery - totals.costKnownSales) },
+    days, payments, sales,
+    products: [...products.values()].sort((a, b) => b.total - a.total)
+  };
+}
+
+setupDailySummary({ app, pool, asyncRoute, isAdmin, isOwner, nairobiDay, buildSalesReport, getCatalog, siteAddress });
+
+app.get("/api/admin/report", isManager, asyncRoute(async (req, res) => {
+  const { from = "", to = "" } = req.query;
+  const valid = day => /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day));
+  if (!valid(from) || !valid(to) || from > to) throw badRequest("Choose a first and a last day for the report.");
+  if (Date.parse(to) - Date.parse(from) > 366 * DAY_MS) throw badRequest("Choose a year or less.");
+  const [report, purchases, store] = await Promise.all([
+    buildSalesReport(from, to),
+    purchaseList("WHERE p.purchased_on >= $1 AND p.purchased_on <= $2", [from, to]),
+    pool.query("SELECT store_name AS name, store_address AS address, store_phone AS phone, store_email AS email FROM store_profile WHERE id=1")
+  ]);
+  res.set("Cache-Control", "no-store").json({ ...report, purchases, purchasesTotal: purchases.reduce((sum, purchase) => sum + purchase.total, 0), store: store.rows[0] || {} });
+}));
+
 app.get("/api/store-profile", isAdmin, asyncRoute(async (_req, res) => {
   const { rows } = await pool.query("SELECT store_name AS name, store_address AS address, store_phone AS phone, store_email AS email FROM store_profile WHERE id=1");
   res.json(rows[0] || { name: "Ray's Enterprise", address: "", phone: "", email: "" });
 }));
 
-app.put("/api/store-profile", isAdmin, asyncRoute(async (req, res) => {
+app.put("/api/store-profile", isManager, asyncRoute(async (req, res) => {
   const profile = req.body || {};
   const name = String(profile.name || "").trim().slice(0, 160);
   if (!name) return res.status(400).json({ error: "Enter the store name." });
@@ -917,11 +1128,10 @@ app.post("/api/quotations", isAdmin, asyncRoute(async (req, res) => {
   const customerName = String(body.customerName || "").trim().slice(0, 200);
   const serviceProvider = String(body.serviceProvider || "").trim().slice(0, 200);
   if (!customerName) return res.status(400).json({ error: "Enter the customer's name." });
-  if (!serviceProvider) return res.status(400).json({ error: "Enter the service provider's name." });
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 100) return res.status(400).json({ error: "Add between 1 and 100 quotation items." });
   const productIds = [...new Set(body.items.map(item => Number(item.productId)))];
   if (productIds.some(id => !Number.isSafeInteger(id) || id < 1)) return res.status(400).json({ error: "Choose a valid product for every item." });
-  const productRows = await pool.query("SELECT id, name, price FROM products WHERE id = ANY($1::bigint[])", [productIds]);
+  const productRows = await pool.query("SELECT id, name, price, sale_price FROM products WHERE id = ANY($1::bigint[])", [productIds]);
   const productsById = new Map(productRows.rows.map(product => [String(product.id), product]));
   const items = [];
   for (const item of body.items) {
@@ -930,7 +1140,7 @@ app.post("/api/quotations", isAdmin, asyncRoute(async (req, res) => {
     const product = productsById.get(String(id));
     if (!product) return res.status(400).json({ error: "One of the selected products is no longer available." });
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) return res.status(400).json({ error: `Enter a valid quantity for ${product.name}.` });
-    const unitPrice = Number(item.unitPrice ?? product.price);
+    const unitPrice = Number(item.unitPrice ?? sellingPrice(product));
     if (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 100000000) return res.status(400).json({ error: `Enter a valid price for ${product.name}.` });
     items.push({ productId: id, productName: product.name, quantity, unitPrice: Math.round(unitPrice * 100) / 100, lineTotal: Math.round(quantity * unitPrice * 100) / 100 });
   }
@@ -982,7 +1192,7 @@ app.get("/api/orders", isAdmin, asyncRoute(async (_req, res) => {
   res.json(rows.map(serializeOrder));
 }));
 
-app.get("/api/admin/sales-report", isAdmin, asyncRoute(async (req, res) => {
+app.get("/api/admin/sales-report", isManager, asyncRoute(async (req, res) => {
   const now = new Date();
   const localMonthParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit" }).formatToParts(now);
   const currentMonth = `${localMonthParts.find(part => part.type === "year")?.value}-${localMonthParts.find(part => part.type === "month")?.value}`;
@@ -1042,11 +1252,12 @@ const orderItemImage = product => {
 };
 
 app.post("/api/orders", asyncRoute(async (req, res) => {
-  const { customerName, customerEmail = "", customerPhone, customerLocation, customerNotes = "", products, paymentMethod, mpesaCode = "", clientRequestId } = req.body || {};
+  const { customerName, customerEmail = "", customerPhone, customerLocation, customerNotes = "", products, paymentMethod, mpesaCode = "", clientRequestId, deliveryMethod = "delivery", deliveryArea = "", expectedTotal } = req.body || {};
   if (!Array.isArray(products) || !products.length) return res.status(400).json({ error: "An order requires at least one product." });
   if (products.length > 100) return res.status(400).json({ error: "An order can have at most 100 items." });
   const name = cleanOrderText(customerName, 120);
-  const location = cleanOrderText(customerLocation, 300);
+  const pickup = deliveryMethod === "pickup";
+  const location = pickup ? "Collects from the shop" : cleanOrderText(customerLocation, 300);
   // Kenyan mobile numbers (07xx / 01xx, optionally +254), stored as 07xxxxxxxx.
   const phoneMatch = String(customerPhone || "").replace(/[\s().-]/g, "").match(/^(?:\+?254|0)?([17]\d{8})$/);
   const phone = phoneMatch ? "0" + phoneMatch[1] : "";
@@ -1059,6 +1270,14 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
   if (method === "Pay on Order" && !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{10}$/.test(paymentReference)) {
     return res.status(400).json({ error: "Please enter the 10-character code from your M-Pesa SMS." });
   }
+  // Delivery prices come from the settings, never from the browser.
+  const { delivery_areas: areas, pickup_enabled: pickupEnabled } = (await pool.query("SELECT delivery_areas, pickup_enabled FROM shop_settings WHERE id=1")).rows[0];
+  if (pickup && !pickupEnabled) return res.status(409).json({ error: "Collecting from the shop is not possible right now. Please choose delivery." });
+  const areaName = cleanOrderText(deliveryArea, 60);
+  const area = pickup ? null : areas.find(item => item.name.toLowerCase() === areaName.toLowerCase());
+  if (!pickup && areaName && areas.length && !area && areaName !== "Another area") return res.status(409).json({ error: "The delivery areas have changed. Please choose your area again." });
+  const deliveryFee = area ? Number(area.price) : 0;
+
   const requestedItems = [];
   for (const item of products) {
     const productId = Number(item?.id);
@@ -1078,8 +1297,9 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const orderItems = [];
+    const itemCosts = {};
     for (const item of requestedItems) {
-      const { rows } = await client.query("SELECT id, name, price, stock, image, image_url, images FROM products WHERE id=$1 FOR UPDATE", [item.productId]);
+      const { rows } = await client.query("SELECT id, name, price, sale_price, stock, cost_price, image, image_url, images FROM products WHERE id=$1 FOR UPDATE", [item.productId]);
       const product = rows[0];
       if (!product) throw Object.assign(new Error("One of the items in your cart is no longer available. Please refresh the page."), { status: 409 });
       if (!(Number(product.price) > 0)) {
@@ -1089,9 +1309,14 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
         throw Object.assign(new Error(`Sorry, only ${Number(product.stock)} of "${product.name}" left in stock.`), { status: 409 });
       }
       await client.query("UPDATE products SET stock = stock - $1, updated_at=NOW() WHERE id=$2", [item.quantity, product.id]);
-      orderItems.push({ id: Number(product.id), name: product.name, image: orderItemImage(product), color: item.color, price: Number(product.price), quantity: item.quantity });
+      if (product.cost_price !== null) itemCosts[product.id] = Number(product.cost_price);
+      orderItems.push({ id: Number(product.id), name: product.name, image: orderItemImage(product), color: item.color, price: sellingPrice(product), quantity: item.quantity });
     }
-    const total = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const total = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0) + deliveryFee;
+    // Nobody is charged something else than the total they saw.
+    if (expectedTotal !== undefined && Math.abs(Number(expectedTotal) - total) > 0.5) {
+      throw Object.assign(new Error(`A price has just changed. Your total is now KSh ${total.toLocaleString("en-KE")}. Please check it and order again.`), { status: 409, code: "price_changed" });
+    }
 
     const duplicate = await client.query(
       "SELECT * FROM orders WHERE customer_phone=$1 AND total=$2 AND products=$3::jsonb AND created_at > NOW() - INTERVAL '10 minutes' ORDER BY created_at DESC LIMIT 1",
@@ -1103,8 +1328,8 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
     }
 
     const { rows } = await client.query(
-      "INSERT INTO orders (customer_name, customer_email, customer_phone, customer_location, customer_notes, products, total, payment_method, payment_status, payment_reference, client_request_id, order_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,nextval('customer_order_number_seq')) RETURNING *",
-      [name, cleanOrderText(customerEmail, 200).toLowerCase() || null, phone, location, cleanOrderText(customerNotes, 1000), JSON.stringify(orderItems), total, method, paymentStatus, paymentReference || null, requestId]
+      "INSERT INTO orders (customer_name, customer_email, customer_phone, customer_location, customer_notes, products, total, payment_method, payment_status, payment_reference, client_request_id, item_costs, delivery_method, delivery_area, delivery_fee, order_number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nextval('customer_order_number_seq')) RETURNING *",
+      [name, cleanOrderText(customerEmail, 200).toLowerCase() || null, phone, location, cleanOrderText(customerNotes, 1000), JSON.stringify(orderItems), total, method, paymentStatus, paymentReference || null, requestId, JSON.stringify(itemCosts), pickup ? "pickup" : "delivery", area ? area.name : pickup ? "" : areaName, deliveryFee]
     );
     await client.query("COMMIT");
     res.status(201).json(serializeOrder(rows[0]));
@@ -1114,7 +1339,7 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
       const { rows } = await pool.query("SELECT * FROM orders WHERE client_request_id=$1", [requestId]);
       if (rows[0]) return res.json(serializeOrder(rows[0]));
     }
-    if (error.status) return res.status(error.status).json({ error: error.message });
+    if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
     throw error;
   } finally {
     client.release();
@@ -1146,6 +1371,7 @@ app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
         [status, paymentStatus, req.params.id]
   );
   if (!rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Order not found." }); }
+  if (status === "Completed") await makeReceipt(client, "online", rows[0].id);
   await client.query("COMMIT");
   res.json(serializeOrder(rows[0]));
   } catch (error) {
@@ -1155,7 +1381,7 @@ app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
     client.release();
   }
 }));
-app.delete("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
+app.delete("/api/orders/:id", isManager, asyncRoute(async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -1172,55 +1398,51 @@ app.delete("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
   }
 }));
 
+const withReceiptNumber = row => ({ ...row, receipt_number: `R-${String(row.id).padStart(6, "0")}` });
+const RECEIPT_FIELDS = "id, source_type, source_id, service_provider, snapshot, created_at";
+
+// Every in-shop sale and every completed online order has one receipt. It is made
+// together with the sale; asking again gives back the same one.
+async function makeReceipt(db, sourceType, sourceId, servedBy = "") {
+  const find = async () => (await db.query(`SELECT ${RECEIPT_FIELDS} FROM receipts WHERE source_type=$1 AND source_id=$2`, [sourceType, sourceId])).rows[0];
+  const existing = await find();
+  if (existing) return withReceiptNumber(existing);
+  const line = (name, quantity, price) => ({ productName: name || "Product", quantity: Number(quantity) || 0, unitPrice: Number(price) || 0, lineTotal: (Number(quantity) || 0) * (Number(price) || 0) });
+  let sale;
+  if (sourceType === "offline") {
+    const row = (await db.query("SELECT * FROM offline_sales WHERE id=$1", [sourceId])).rows[0];
+    if (!row) return null;
+    const items = (await db.query("SELECT product_name, quantity, unit_price FROM offline_sale_items WHERE sale_id=$1 ORDER BY id", [sourceId])).rows;
+    sale = { reference: `Sale #${row.id}`, customerName: row.customer_name || "", customerPhone: row.customer_phone || "", paymentMethod: row.payment_method, paymentStatus: "Paid", total: Number(row.total), items: items.map(item => line(item.product_name, item.quantity, item.unit_price)), createdAt: row.created_at };
+  } else {
+    const order = (await db.query(`SELECT ${ORDER_FIELDS} FROM orders WHERE id=$1 AND status='Completed'`, [sourceId])).rows[0];
+    if (!order) return null;
+    sale = { reference: `Order No.${String(order.order_number || order.id).padStart(3, "0")}`, customerName: order.customer_name || "", customerPhone: order.customer_phone || "", customerEmail: order.customer_email || "", paymentMethod: order.payment_method, paymentStatus: order.payment_status, total: Number(order.total), items: [...(Array.isArray(order.products) ? order.products : []).map(item => line(item.name || item.productName, item.quantity, item.price ?? item.unitPrice)), ...(Number(order.delivery_fee) > 0 ? [line(`Delivery to ${order.delivery_area}`, 1, order.delivery_fee)] : [])], createdAt: order.completed_at || order.created_at };
+  }
+  const store = (await db.query("SELECT store_name AS name, store_address AS address, store_phone AS phone, store_email AS email FROM store_profile WHERE id=1")).rows[0] || { name: "Ray's Enterprise", address: "", phone: "", email: "" };
+  const served = String(servedBy || "").trim().slice(0, 200);
+  const inserted = await db.query(`INSERT INTO receipts (source_type, source_id, service_provider, snapshot) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (source_type, source_id) DO NOTHING RETURNING ${RECEIPT_FIELDS}`, [sourceType, sourceId, served, JSON.stringify({ store, sale, serviceProvider: served, issuedAt: new Date().toISOString() })]);
+  return withReceiptNumber(inserted.rows[0] || await find());
+}
+
+// Online orders can be paid or cancelled after the receipt was made, so their
+// present state is sent along.
 app.get("/api/receipts", isAdmin, asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT id, source_type, source_id, service_provider, snapshot, created_at FROM receipts ORDER BY created_at DESC LIMIT 250");
-  res.json(rows.map(row => ({ ...row, receipt_number: `R-${String(row.id).padStart(6, "0")}` })));
+  const { rows } = await pool.query(`SELECT r.id, r.source_type, r.source_id, r.service_provider, r.snapshot, r.created_at,
+      o.status AS order_status, o.payment_status AS order_payment_status
+    FROM receipts r LEFT JOIN orders o ON r.source_type='online' AND o.id=r.source_id ORDER BY r.created_at DESC, r.id DESC LIMIT 1000`);
+  res.json(rows.map(withReceiptNumber));
 }));
 
-app.get("/api/receipts/sources", isAdmin, asyncRoute(async (_req, res) => {
-  const [offline, online] = await Promise.all([
-    pool.query(`SELECT s.id, s.customer_name, s.customer_phone, s.total, s.payment_method, s.created_at,
-      COALESCE(json_agg(json_build_object('productName', i.product_name, 'quantity', i.quantity, 'unitPrice', i.unit_price, 'lineTotal', i.line_total) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL), '[]') AS items
-      FROM offline_sales s LEFT JOIN offline_sale_items i ON i.sale_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 250`),
-    pool.query(`SELECT ${ORDER_FIELDS} FROM orders WHERE status='Completed' ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 250`)
-  ]);
-  const sources = [
-    ...offline.rows.map(row => ({ source_type: "offline", source_id: row.id, reference: `Sale #${row.id}`, customer_name: row.customer_name || "", customer_phone: row.customer_phone || "", total: Number(row.total), payment_method: row.payment_method, payment_status: "Recorded sale", items: row.items, created_at: row.created_at })),
-    ...online.rows.map(row => ({ source_type: "online", source_id: row.id, reference: row.order_number ? `Order No.${String(row.order_number).padStart(3, "0")}` : `Order #${row.id}`, customer_name: row.customer_name || "", customer_phone: row.customer_phone || "", total: Number(row.total), payment_method: row.payment_method, payment_status: row.payment_status, items: (Array.isArray(row.products) ? row.products : []).map(item => ({ productName: item.name || item.productName || "Product", quantity: Number(item.quantity) || 0, unitPrice: Number(item.price ?? item.unitPrice) || 0, lineTotal: (Number(item.price ?? item.unitPrice) || 0) * (Number(item.quantity) || 0) })), created_at: row.created_at }))
-  ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  const issued = await pool.query("SELECT source_type, source_id, id FROM receipts");
-  const receiptIds = new Map(issued.rows.map(row => [`${row.source_type}:${row.source_id}`, row.id]));
-  res.json(sources.map(source => ({ ...source, receipt_id: receiptIds.get(`${source.source_type}:${source.source_id}`) || null })));
-}));
-
+// For sales from before receipts were made automatically.
 app.post("/api/receipts", isAdmin, asyncRoute(async (req, res) => {
   const sourceType = String(req.body?.sourceType || "");
   const sourceId = Number(req.body?.sourceId);
-  const serviceProvider = String(req.body?.serviceProvider || "").trim().slice(0, 200);
-  if (!["offline", "online"].includes(sourceType) || !Number.isSafeInteger(sourceId) || sourceId < 1) return res.status(400).json({ error: "Choose a valid sale or completed order." });
-  if (!serviceProvider) return res.status(400).json({ error: "Enter the service provider's name." });
-  const existing = await pool.query("SELECT id, source_type, source_id, service_provider, snapshot, created_at FROM receipts WHERE source_type=$1 AND source_id=$2", [sourceType, sourceId]);
-  if (existing.rows[0]) return res.json({ ...existing.rows[0], receipt_number: `R-${String(existing.rows[0].id).padStart(6, "0")}` });
-
-  const profileResult = await pool.query("SELECT store_name AS name, store_address AS address, store_phone AS phone, store_email AS email FROM store_profile WHERE id=1");
-  const store = profileResult.rows[0] || { name: "Ray's Enterprise", address: "", phone: "", email: "" };
-  let sale;
-  if (sourceType === "offline") {
-    const { rows } = await pool.query(`SELECT s.*, COALESCE(json_agg(json_build_object('productName', i.product_name, 'quantity', i.quantity, 'unitPrice', i.unit_price, 'lineTotal', i.line_total) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL), '[]') AS items FROM offline_sales s LEFT JOIN offline_sale_items i ON i.sale_id=s.id WHERE s.id=$1 GROUP BY s.id`, [sourceId]);
-    if (!rows[0]) return res.status(404).json({ error: "That sale could not be found." });
-    sale = { reference: `Sale #${rows[0].id}`, customerName: rows[0].customer_name || "", customerPhone: rows[0].customer_phone || "", paymentMethod: rows[0].payment_method, paymentStatus: "Recorded sale", total: Number(rows[0].total), items: rows[0].items, createdAt: rows[0].created_at };
-  } else {
-    const { rows } = await pool.query("SELECT * FROM orders WHERE id=$1 AND status='Completed'", [sourceId]);
-    if (!rows[0]) return res.status(404).json({ error: "Only completed online orders can receive a receipt." });
-    const order = rows[0];
-    sale = { reference: order.order_number ? `Order No.${String(order.order_number).padStart(3, "0")}` : `Order #${order.id}`, customerName: order.customer_name || "", customerPhone: order.customer_phone || "", customerEmail: order.customer_email || "", paymentMethod: order.payment_method, paymentStatus: order.payment_status, total: Number(order.total), items: (Array.isArray(order.products) ? order.products : []).map(item => { const quantity = Number(item.quantity) || 0; const unitPrice = Number(item.price ?? item.unitPrice) || 0; return { productName: item.name || item.productName || "Product", quantity, unitPrice, lineTotal: quantity * unitPrice }; }), createdAt: order.created_at };
-  }
-  const snapshot = { store, sale, serviceProvider, issuedAt: new Date().toISOString() };
-  const inserted = await pool.query(`INSERT INTO receipts (source_type, source_id, service_provider, snapshot)
-    VALUES ($1,$2,$3,$4) ON CONFLICT (source_type, source_id) DO NOTHING
-    RETURNING id, source_type, source_id, service_provider, snapshot, created_at`, [sourceType, sourceId, serviceProvider, JSON.stringify(snapshot)]);
-  const result = inserted.rows[0] || (await pool.query("SELECT id, source_type, source_id, service_provider, snapshot, created_at FROM receipts WHERE source_type=$1 AND source_id=$2", [sourceType, sourceId])).rows[0];
-  res.status(inserted.rows[0] ? 201 : 200).json({ ...result, receipt_number: `R-${String(result.id).padStart(6, "0")}` });
+  if (!["offline", "online"].includes(sourceType) || !Number.isSafeInteger(sourceId) || sourceId < 1) return res.status(400).json({ error: "Choose a sale or a completed order." });
+  const receipt = await makeReceipt(pool, sourceType, sourceId, req.body?.serviceProvider);
+  if (!receipt) return res.status(404).json({ error: sourceType === "online" ? "Only completed orders have a receipt." : "That sale could not be found." });
+  res.json(receipt);
 }));
 
 app.get("/api/reviews", asyncRoute(async (_req, res) => {
@@ -1253,7 +1475,7 @@ app.post("/api/reviews", asyncRoute(async (req, res) => {
   res.status(201).json(serializeReview(rows[0]));
 }));
 
-app.delete("/api/reviews/:id", isAdmin, asyncRoute(async (req, res) => {
+app.delete("/api/reviews/:id", isManager, asyncRoute(async (req, res) => {
   const result = await pool.query("DELETE FROM reviews WHERE id=$1", [req.params.id]);
   if (!result.rowCount) return res.status(404).json({ error: "Feedback not found." });
   res.status(204).end();
@@ -1290,6 +1512,8 @@ app.use((error, _req, res, _next) => {
 
 await ensureProductSchema();
 await ensureSharedDataSchema();
+await ensureAccountSchema(pool);
+await ensureSettingsSchema(pool);
 app.listen(port, () => {
   console.log(`Ray's Enterprise API listening on port ${port}`);
   getCatalog().catch(error => console.error("Could not prepare the product list:", error.message));

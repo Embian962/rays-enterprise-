@@ -13,12 +13,14 @@
     <title>Ray's Enterprise - Admin</title>
     <meta name="robots" content="noindex, nofollow, noarchive">
     <meta name="theme-color" content="#0f3d3e">
+    <link rel="icon" type="image/webp" href="/logo-120.webp">
     <link rel="manifest" href="admin-manifest.json">
 
     <link
         rel="stylesheet"
-        href="admin.css?v=20261202-admin-ui-8"
+        href="admin.css?v=20261203-admin-ui-19"
     >
+    <link rel="stylesheet" href="admin-shop.css?v=20261203-admin-ui-19">
 
 </head>
 
@@ -40,28 +42,44 @@
             Admin Dashboard
         </p>
         <button type="button" id="install-admin-app" class="feedback-inbox-button">Install app</button>
-        <button type="button" id="feedbackInboxButton" class="feedback-inbox-button" aria-controls="feedback-inbox">
-            Feedback <span id="feedbackUnreadCount" class="feedback-unread-count" hidden>0</span>
-        </button>
-
 </header>
 
 <section class="admin-login" id="admin-login">
     <form id="adminLoginForm">
-        <label for="adminUsername">Admin username</label>
-        <input id="adminUsername" autocomplete="username" required>
+        <img src="logo-clear.webp" width="440" height="381" alt="Ray's Enterprise, your home essentials store">
+        <h1>Welcome back</h1>
+        <p>Sign in to run the shop.</p>
+        <label for="adminUsername">Username</label>
+        <input id="adminUsername" autocomplete="username" autocapitalize="none" spellcheck="false" required>
         <label for="adminPassword">Password</label>
-        <input id="adminPassword" type="password" autocomplete="current-password" required>
+        <span class="password-field"><input id="adminPassword" type="password" autocomplete="current-password" required><button type="button" data-show-password aria-pressed="false" aria-controls="adminPassword">Show</button></span>
         <button type="submit">Sign in</button>
-        <button type="button" id="adminLogoutButton" style="display: none;">Sign out</button>
+        <div class="login-or"><span>or</span></div>
+        <button type="button" id="adminGoogleButton" class="google-button"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#4285F4" d="M23 12.300c0-.8-.1-1.600-.2-2.300H12v4.500h6.200a5.300 5.300 0 0 1-2.300 3.500v2.900h3.700c2.200-2 3.400-5 3.400-8.600z"/><path fill="#34A853" d="M12 23.500c3.100 0 5.700-1 7.600-2.800l-3.700-2.900c-1 .7-2.400 1.100-3.900 1.100-3 0-5.500-2-6.400-4.700H1.800v3A11.500 11.500 0 0 0 12 23.500z"/><path fill="#FBBC05" d="M5.600 14.200a6.900 6.900 0 0 1 0-4.400v-3H1.800a11.500 11.500 0 0 0 0 10.400z"/><path fill="#EA4335" d="M12 5.100c1.700 0 3.200.6 4.400 1.700l3.300-3.300A11.500 11.500 0 0 0 1.800 6.800l3.800 3C6.500 7.100 9 5.100 12 5.100z"/></svg>Continue with Google</button>
         <span id="adminLoginStatus" role="status" aria-live="polite"></span>
-        <button type="button" id="enable-order-notifications" class="notification-button">Enable order notifications</button>
-        <span id="notification-status" aria-live="polite"></span>
+        <a href="/">Go to the shop</a>
+    </form>
+    <form id="adminInviteForm" hidden>
+        <img src="logo-clear.webp" width="440" height="381" alt="Ray's Enterprise, your home essentials store">
+        <h1>You're invited</h1>
+        <div data-fields>
+            <p data-email></p>
+            <label for="inviteUsername">Choose a username</label>
+            <input id="inviteUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="30" required>
+            <label for="invitePassword">Choose a password</label>
+            <span class="password-field"><input id="invitePassword" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required><button type="button" data-show-password aria-pressed="false" aria-controls="invitePassword">Show</button></span>
+            <small>At least 8 letters or numbers.</small>
+            <label for="invitePasswordAgain">Type the password again</label>
+            <input id="invitePasswordAgain" name="again" type="password" autocomplete="new-password" maxlength="200" required>
+            <button type="submit">Create my sign-in</button>
+        </div>
+        <span role="status" aria-live="polite"></span>
+        <button type="button" class="link-button" data-back>I already have a sign-in</button>
     </form>
 </section>
 
 
-<aside class="admin-sidebar" aria-label="Admin navigation"><div class="sidebar-brand">Ray's Enterprise</div><nav><a href="#admin-dashboard" data-view="dashboard">Home</a><a href="#orders-panel" data-view="orders">Online orders</a><a href="#offline-sale-section" data-view="offline">New in-shop sale</a><a href="#offline-history-section" data-view="offlineHistory">In-shop sales</a><a href="#products-panel" data-view="products">Products</a><a href="#inventory-panel" data-view="inventory">Stock</a><a href="#messages-inbox" data-view="messages">Messages <span id="messages-unread-count" class="nav-count" hidden></span></a><a href="#feedback-inbox" data-view="feedback">Reviews</a><a href="#quotations-panel" data-view="quotations">Quotations</a><a href="#receipts-panel" data-view="receipts">Receipts</a><a href="#sales-reports" data-view="reports">Sales reports</a><a href="#admin-settings" data-view="settings">Settings</a></nav></aside>
+<aside class="admin-sidebar" aria-label="Admin navigation"><div class="sidebar-brand">Ray's Enterprise</div><nav><a href="#admin-dashboard" data-view="dashboard">Home</a><a href="#orders-panel" data-view="orders">Orders <span id="menu-orders-count" class="nav-count" hidden></span></a><a href="#offline-sale-section" data-view="offline">Sell</a><a href="#products-panel" data-view="products">Products</a><a href="#purchases-panel" data-view="purchases" class="for-managers">Purchases</a><a href="#customers-panel" data-view="customers">Customers <span id="messages-unread-count" class="nav-count" hidden></span></a><a href="#reports-panel" data-view="reports" class="for-managers">Reports</a><a href="#admin-settings" data-view="settings">Settings</a></nav></aside>
 <div id="admin-more-backdrop" class="admin-more-backdrop"></div>
 <nav id="admin-tabbar" class="admin-tabbar" aria-label="Main admin pages">
     <button type="button" data-view="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
@@ -74,649 +92,106 @@
 <main>
 
 
-        <!-- =========================
-             BUSINESS OVERVIEW
-        ========================== -->
-
-        <section class="dashboard" id="admin-dashboard">
-
-            <h2>
-                Business Overview
-            </h2>
-            <p id="sales-period-label" class="sales-period-label" aria-live="polite">Current evaluation period</p>
-
-
-            <div class="dashboard-cards">
-            
-
-            
-
-
-                <!-- TOTAL PRODUCTS -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('products')"
-                >
-
-                    <h3>
-                        Total Products
-                    </h3>
-
-                    <p id="total-products">
-                        0
-                    </p>
-
-                </div>
-
-
-                <!-- TOTAL ORDERS -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('all-orders')"
-                >
-
-                    <h3>
-                        Total Orders
-                    </h3>
-
-                    <p id="total-orders">
-                        0
-                    </p>
-
-                </div>
-
-
-                <!-- PENDING ORDERS -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('Pending')"
-                >
-
-                    <h3>
-                        Pending Orders
-                    </h3>
-
-                    <p id="pending-orders">
-                        0
-                    </p>
-
-                </div>
-
-
-                <!-- PROCESSING ORDERS -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('Processing')"
-                >
-
-                    <h3>
-                        Processing
-                    </h3>
-
-                    <p id="processing-orders">
-                        0
-                    </p>
-
-                </div>
-
-
-                <!-- COMPLETED ORDERS -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('Completed')"
-                >
-
-                    <h3>
-                        Completed
-                    </h3>
-
-                    <p id="completed-orders">
-                        0
-                    </p>
-
-                </div>
-
-
-                <!-- OFFLINE SALES -->
-
-                <div class="dashboard-card sales-summary-card">
-                    <h3>In-shop Sales</h3>
-                    <p>KSh <span id="offline-sales-total">0</span></p>
-                </div>
-
-                <!-- ONLINE SALES -->
-
-                <div class="dashboard-card sales-summary-card">
-                    <h3>Online Sales</h3>
-                    <p>KSh <span id="online-sales-total">0</span></p>
-                </div>
-                <!-- TOTAL SALES -->
-
-                <div
-                    class="dashboard-card"
-                    role="button"
-                    tabindex="0"
-                    onclick="openAdminPanel('Completed')"
-                >
-
-                    <h3>
-                        Total Sales
-                    </h3>
-
-                    <p>
-                        KSh
-                        <span id="total-sales">
-                            0
-                        </span>
-                    </p>
-                    <button type="button" id="toggleSalesBalanceButton" class="toggle-sales-balance-button" aria-pressed="false">Show balance</button>
-
-                </div>
-
-
-            </div>
-
-        </section>
-
-
-
-        <section class="dashboard-detail-grid" id="dashboard-details">
-            <article class="dashboard-detail-card"><h3>Sales overview</h3><div class="sales-overview-bars"><span style="height:35%"></span><span style="height:58%"></span><span style="height:44%"></span><span style="height:78%"></span><span style="height:64%"></span><span style="height:88%"></span><span style="height:72%"></span></div><p>Online and in-shop sales</p></article>
-            <article class="dashboard-detail-card" id="inventory-panel"><h3>Low-stock products</h3><div id="low-stock-list"><p>Stock alerts will appear here.</p></div></article>
-            <article class="dashboard-detail-card" id="sales-reports"><h3>Recent sales</h3><div id="recent-sales-list"><p>Recent activity will appear here.</p></div><div class="monthly-report-controls"><h4>Monthly Sales Report</h4><label for="salesReportMonth">Report month</label><input id="salesReportMonth" type="month"><button id="saveMonthlySalesReport" type="button">Save Monthly Report PDF</button><p id="salesReportStatus" role="status" aria-live="polite"></p></div></article>
-        </section>
-        <section class="admin-section inventory-workspace" id="inventory-workspace" hidden>
-            <h2>Inventory</h2>
-            <label for="inventorySearch">Search inventory</label>
-            <input type="search" id="inventorySearch" placeholder="Search by product name or ID" autocomplete="off">
-            <div class="inventory-table-wrap"><table class="inventory-table"><thead><tr><th>Product</th><th>Category</th><th>Stock / Update</th><th>Status</th></tr></thead><tbody id="inventoryTableBody"></tbody></table></div>
-        </section>
-        <!-- OFFLINE SALES -->
-        <button type="button" id="openOfflineSaleButton" class="admin-primary-action">Record In-shop Sale</button>
-        <section class="admin-section offline-sale-panel" id="offline-sale-section" hidden>
-            <button type="button" id="closeOfflineSaleTop" class="panel-close-button" aria-label="Close in-shop sale">×</button>
-            <h2>New in-shop sale</h2>
-            <form id="offlineSaleForm">
-                <label for="chooseProductButton">Product</label><button type="button" id="chooseProductButton" class="choose-product-button">Choose a product</button><div id="offlineProductPicker" class="offline-product-picker" hidden><div id="offlineProductList" class="offline-product-list"></div><label for="offlineSaleSearch">Search products</label><input type="search" id="offlineSaleSearch" placeholder="Search by product name or ID" autocomplete="off"></div><select id="offlineSaleProduct" hidden></select>
-                <label for="offlineSaleQuantity">Quantity sold</label><input type="number" id="offlineSaleQuantity" min="1" value="1" required>
-                <label for="offlineSalePrice">Selling price per item (KSh)</label><input type="number" id="offlineSalePrice" min="0" step="0.01" required>
-                <label for="offlineSalePayment">Payment method</label><select id="offlineSalePayment"><option>Cash</option><option>M-Pesa</option><option>Card</option><option>Other</option></select>
-                <label for="offlineSaleCustomer">Customer name (optional)</label><input type="text" id="offlineSaleCustomer">
-                <label for="offlineSaleCustomerPhone">Customer phone (optional)</label><input type="tel" id="offlineSaleCustomerPhone" autocomplete="tel">
-                <label for="offlineSaleNotes">Notes (optional)</label><textarea id="offlineSaleNotes" rows="2"></textarea>
-                <p><strong>Total: KSh <span id="offlineSaleTotal">0</span></strong></p><p id="offlineSaleStatus" class="offline-sale-status" aria-live="polite"></p>
-                <div class="product-form-actions"><button type="submit">Save In-shop Sale</button><button type="button" id="cancelOfflineSaleButton">Cancel</button></div>
-            </form>
-        </section>
-
-        <section class="admin-section" id="offline-history-section" hidden>
-            <div class="offline-sales-history"><h3>In-shop sales</h3><div id="offlineSaleHistoryList"><p>Open this tab to load saved sales.</p></div></div>
-        </section>
-
-        <!-- =========================
-             ADD PRODUCT
-        ========================== -->
-
-        <section class="admin-section" id="add-product-section" hidden>
-
-            <h2>
-                Add New Product
-            </h2>
-
-
-            <form id="productForm">
-
-
-                <label for="productName">
-                    Product Name
-                </label>
-
-                <input
-                    type="text"
-                    id="productName"
-                    placeholder="Enter product name"
-                    required
-                >
-
-
-
-                <label for="productPrice">
-                    Price (KSh)
-                </label>
-
-                <input
-                    type="number"
-                    id="productPrice"
-                    placeholder="Enter price"
-                    min="0"
-                    required
-                >
-
-
-
-                <label for="productStock">
-                    Stock
-                </label>
-
-                <input
-                    type="number"
-                    id="productStock"
-                    placeholder="Enter stock quantity"
-                    min="0"
-                    required
-                >
-
-
-
-                <label for="productCategory">
-                    Category
-                </label>
-
-                <select
-                    id="productCategory"
-                    required
-                >
-
-                    <option value="">
-                        Select category
-                    </option>
-
-                    <option value="kitchenware">
-                        Kitchenware
-                    </option>
-
-                    <option value="electronics">
-                        Electronics
-                    </option>
-
-                    <option value="curtains">
-                        Curtains & Curtain Rods
-                    </option>
-
-                    <option value="bedding-and-linens">Bedding &amp; Linens</option>
-
-                    <option value="carpets">
-                        Carpets
-                    </option>
-
-                    <option value="home-essentials">
-                        Home Essentials
-                    </option>
-                    <option value="home-decor-and-wall-decor">
-                        Home Decor &amp; Wall Decor
-                    </option>
-                    <option value="mats-and-rugs">Mats &amp; Rugs</option>
-
-                    <option value="flower-and-gardening">
-                        Flower and Gardening
-                    </option>
-
-                    <option value="bathroom">Bathroom</option>
-
-                    <option value="seat-covers">Seat Covers</option>
-                    <option value="gifts-and-packaging">Gifts &amp; Packaging</option>
-                    <option value="storage-and-organization">Storage &amp; Organization</option>
-                    <option value="cleaning-supplies">Cleaning Supplies</option>
-                    <option value="appliances">Appliances</option>
-
-                </select>
-
-
-
-                <label for="productColors">
-                    Available Colours
-                </label>
-
-                <input
-                    type="text"
-                    id="productColors"
-                    placeholder="e.g. Black, Blue, Red"
-                >
-
-                <small>
-                    Separate each colour with a comma. Leave blank if the product has no colour choices.
-                </small>
-
-
-                <label for="productImage">
-                    Product Image
-                </label>
-
-                <input
-                    type="file"
-                    id="productImage"
-                    accept="image/*" multiple>
-
-
-
-                <div class="product-form-actions">
-                    <button type="submit">
-                        Add Product
-                    </button>
-                    <button type="button" id="cancelProductFormButton" class="cancel-product-form-button">Cancel</button>
-                </div>
-
-
-            </form>
-
-        </section>
-
-
-
-        <!-- =========================
-             SAVED PRODUCTS
-        ========================== -->
-
-        <section class="admin-products" id="products-panel">
-
-            <div class="admin-products-heading">
-                <h2>
-                    Your Products
-                </h2>
-                <button type="button" id="openProductFormButton" class="open-product-form-button">Add Product</button>
-            </div>
-
-
-            <div class="admin-product-search"><label for="admin-product-search">Search products</label><input type="search" id="admin-product-search" placeholder="Search by name, category, or ID" autocomplete="off"></div>
-
-            <div id="admin-product-list"></div>
-
-        </section>
-
-
-
-        <!-- =========================
-             EDIT PRODUCT
-        ========================== -->
-
-        <section
-            class="edit-section"
-            id="edit-section"
-            style="display: none;"
-            hidden
-        >
-
-            <h2>
-                Edit Product
-            </h2>
-
-
-            <form id="editProductForm">
-
-
-                <input
-                    type="hidden"
-                    id="editProductIndex"
-                >
-
-
-
-                <label for="editProductName">
-                    Product Name
-                </label>
-
-                <input
-                    type="text"
-                    id="editProductName"
-                    required
-                >
-
-
-
-                <label for="editProductPrice">
-                    Price (KSh)
-                </label>
-
-                <input
-                    type="number"
-                    id="editProductPrice"
-                    min="0"
-                    required
-                >
-
-
-
-                <label for="editProductStock">
-                    Stock
-                </label>
-
-                <input
-                    type="number"
-                    id="editProductStock"
-                    min="0"
-                    required
-                >
-
-
-
-                <label for="editProductCategory">
-                    Category
-                </label>
-
-                <select
-                    id="editProductCategory"
-                    required
-                >
-
-                    <option value="kitchenware">
-                        Kitchenware
-                    </option>
-
-                    <option value="electronics">
-                        Electronics
-                    </option>
-
-                    <option value="curtains">
-                        Curtains & Curtain Rods
-                    </option>
-
-                    <option value="bedding-and-linens">Bedding &amp; Linens</option>
-
-                    <option value="carpets">
-                        Carpets
-                    </option>
-
-                    <option value="home-essentials">
-                        Home Essentials
-                    </option>
-                    <option value="home-decor-and-wall-decor">
-                        Home Decor &amp; Wall Decor
-                    </option>
-                    <option value="mats-and-rugs">Mats &amp; Rugs</option>
-
-                    <option value="flower-and-gardening">
-                        Flower and Gardening
-                    </option>
-
-                    <option value="bathroom">Bathroom</option>
-
-                    <option value="seat-covers">Seat Covers</option>
-                    <option value="gifts-and-packaging">Gifts &amp; Packaging</option>
-                    <option value="storage-and-organization">Storage &amp; Organization</option>
-                    <option value="cleaning-supplies">Cleaning Supplies</option>
-                    <option value="appliances">Appliances</option>
-
-                </select>
-
-
-
-                <label for="editProductColors">
-                    Available Colours
-                </label>
-
-                <input
-                    type="text"
-                    id="editProductColors"
-                    placeholder="e.g. Black, Blue, Red"
-                >
-
-                <small>
-                    Separate each colour with a comma. Leave blank if the product has no colour choices.
-                </small>
-
-
-                <label for="editProductImage">
-                    Product Image
-                </label>
-
-                <input
-                    type="file"
-                    id="editProductImage"
-                    accept="image/*"
-                 multiple>
-
-
-
-                <button type="submit">
-                    Save Changes
-                </button>
-
-
-                <button
-                    type="button"
-                    id="cancelEditButton"
-                >
-                    Cancel
-                </button>
-
-
-            </form>
-
-        </section>
-
-
-
-        <!-- =========================
-             CUSTOMER ORDERS
-        ========================== -->
-
-       <section
-    class="admin-orders" id="orders-panel"
-    style="display: none;"
->
-
-    <div class="orders-panel-header">
-
-        <h2>
-            Customer Orders
-        </h2>
-
-        <button
-            type="button"
-            onclick="hideOrdersPanel()"
-        >
-            Close Orders
-        </button>
-
-    </div>
-
-
-    <div id="orders-list"></div>
-
-</section>
-
-
-        <!-- =========================
-             CUSTOMER FEEDBACK
-        ========================== -->
-
-        <section class="admin-reviews admin-messages" id="messages-inbox" hidden>
-            <div class="feedback-inbox-heading">
-                <h2>Customer messages</h2>
-            </div>
-            <p class="admin-messages-intro">Messages customers send from the shop's Contact page. Reply by WhatsApp or phone.</p>
-            <div id="messages-list"></div>
-        </section>
-
-        <section class="admin-reviews" id="feedback-inbox" hidden>
-
-            <div class="feedback-inbox-heading">
-                <h2>Customer Feedback</h2>
-                <button type="button" id="closeFeedbackInboxButton" class="close-feedback-inbox-button">Close</button>
-            </div>
-
-            <div id="admin-review-list"></div>
-
-        </section>
-
-
-    
-
-        <section class="image-section" id="image-section" hidden>
-            <h2>Add Product Image</h2>
-            <p id="image-product-name"></p>
-            <form id="imageForm">
-                <input type="hidden" id="imageProductIndex">
-                <label for="imageFile">Product Image (optional)</label>
-                <input type="file" id="imageFile" accept="image/*" multiple required>
-                <div id="imageGalleryManager" class="image-gallery-manager"></div>
-                <div class="product-form-actions">
-                    <button type="submit">Save Image</button>
-                    <button type="button" id="cancelImageButton">Cancel</button>
-                </div>
-            </form>
-        </section>
-
-        <section class="admin-section admin-documents-panel" id="quotations-panel" hidden>
-            <h2>Quotations</h2>
-            <p>Create a priced offer for a customer. Quotations do not reserve stock or create an order.</p>
-            <form id="quotationForm" class="document-form">
-                <div class="document-fields">
-                    <label>Customer name<input name="customerName" autocomplete="name" required maxlength="200"></label>
-                    <label>Customer phone<input name="customerPhone" type="tel" autocomplete="tel" maxlength="80"></label>
-                    <label>Customer email<input name="customerEmail" type="email" autocomplete="email" maxlength="200"></label>
-                    <label>Service provider<input name="serviceProvider" required maxlength="200"></label>
-                </div>
-                <div class="document-items-heading"><h3>Products and prices</h3><button type="button" id="addQuotationItem">Add product</button></div>
-                <div id="quotationItems" class="document-item-list"></div>
-                <label>Notes or terms<textarea name="notes" rows="3" maxlength="2000"></textarea></label>
-                <p id="quotationTotal" class="document-total">Total: KSh 0</p>
-                <p id="quotationStatus" class="document-status" role="status" aria-live="polite"></p>
-                <button type="submit" id="saveQuotationButton">Save quotation</button>
-            </form>
-            <div class="document-history"><h3>Saved quotations</h3><div id="quotationHistory"><p>Quotations will appear here.</p></div></div>
-        </section>
-
-        <section class="admin-section admin-documents-panel" id="receipts-panel" hidden>
-            <h2>Receipts</h2>
-            <p>Create receipts from recorded in-shop sales or completed online orders.</p>
-            <label class="receipt-provider-field">Service provider<input id="receiptServiceProvider" maxlength="200" required></label>
-            <p id="receiptStatus" class="document-status" role="status" aria-live="polite"></p>
-            <div class="document-history"><h3>Sales available for receipt</h3><div id="receiptSources"><p>Sales will appear here.</p></div></div>
-            <div class="document-history"><h3>Issued receipts</h3><div id="receiptHistory"><p>Receipts will appear here.</p></div></div>
-        </section>
-
-        <section class="admin-section admin-settings-panel" id="admin-settings" hidden>
+        <nav id="page-tabs" class="page-tabs" aria-label="Pages here" hidden></nav>
+
+        <!-- Home, orders and receipts are filled by admin-orders.js -->
+        <section class="shop-page" id="admin-dashboard"></section>
+        <section class="shop-page" id="orders-panel" hidden></section>
+        <section class="shop-page" id="receipts-panel" hidden></section>
+
+        <!-- These pages are filled by admin-shop.js -->
+        <section class="admin-section shop-page" id="inventory-workspace" hidden></section>
+        <section class="admin-section shop-page" id="offline-sale-section" hidden></section>
+        <section class="admin-section shop-page" id="purchases-panel" hidden></section>
+        <section class="admin-section shop-page" id="reports-panel" hidden></section>
+
+        <!-- Products and quotations are filled by admin-products.js -->
+        <section class="shop-page" id="products-panel" hidden></section>
+        <section class="shop-page" id="quotations-panel" hidden></section>
+
+        <!-- Filled by admin-customers.js -->
+        <section class="shop-page" id="customers-panel" hidden></section>
+        <section class="shop-page" id="messages-inbox" hidden></section>
+        <section class="shop-page" id="feedback-inbox" hidden></section>
+
+        <section class="shop-page settings-page" id="admin-settings" hidden>
             <h2>Settings</h2>
-            <h3>Appearance</h3>
-            <label class="theme-option"><input type="radio" name="adminTheme" value="light"> Light mode</label>
-            <label class="theme-option"><input type="radio" name="adminTheme" value="dark"> Dark mode</label>
-            <button type="button" id="saveThemeButton">Save preferences</button>
-            <form id="storeProfileForm" class="store-profile-form">
-                <h3>Store details for quotations and receipts</h3>
-                <label>Store name<input name="name" required maxlength="160"></label>
-                <label>Store address<textarea name="address" rows="2" maxlength="500"></textarea></label>
-                <label>Store phone<input name="phone" type="tel" maxlength="80"></label>
-                <label>Store email<input name="email" type="email" maxlength="200"></label>
-                <p id="storeProfileStatus" class="document-status" role="status" aria-live="polite"></p>
-                <button type="submit">Save store details</button>
-            </form>
-            <details class="admin-advanced">
+
+            <section hidden>
+                <div class="settings-about"><h3>Daily summary</h3><p>An email every evening with the day's sales and profit, orders, messages, and what is running low.</p></div>
+                <form id="summaryForm" novalidate>
+                    <label class="switch"><input type="checkbox" name="enabled" role="switch"><span></span>Send it every day</label>
+                    <div data-details>
+                        <label>At what time<input type="time" name="time" value="20:00" required></label>
+                        <label>Send it to<input name="emails" type="text" inputmode="email" autocomplete="off" placeholder="name@example.com, another@example.com"></label>
+                        <p class="settings-hint">Put a comma between several addresses.</p>
+                    </div>
+                    <label>A product is running low at<input type="number" name="lowStock" inputmode="numeric" min="0" max="1000" step="1" required></label>
+                    <p id="summaryState"></p>
+                    <div class="settings-actions"><button type="submit" class="settings-save">Save</button><button type="button" class="soft-button" id="summaryPreview">See today's</button><button type="button" class="soft-button" id="summarySend">Send one now</button></div>
+                    <p role="status" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section hidden>
+                <div class="settings-about"><h3>People</h3><p>Who can open this admin. Invite someone by email: they choose their own username and password. The invitation works for 24 hours.</p></div>
+                <div>
+                    <form id="invitePersonForm">
+                        <label>Email address<input type="email" name="email" autocomplete="off" required maxlength="200"></label>
+                        <label>They can<select name="role"><option value="cashier">Sell and see orders, but not profit (cashier)</option><option value="staff">Run the whole shop (helper)</option><option value="owner">Run the shop, invite people and change these settings (owner)</option></select></label>
+                        <button type="submit" class="settings-save">Invite</button>
+                        <p role="status" aria-live="polite"></p>
+                    </form>
+                    <div id="inviteLink" class="invite-link" hidden></div>
+                    <div id="peopleList" class="people-list"></div>
+                </div>
+            </section>
+
+            <section hidden>
+                <div class="settings-about"><h3>Delivery</h3><p>What customers see when they order. The price is added to their total by itself.</p></div>
+                <form id="deliveryForm" novalidate>
+                    <label class="switch"><input type="checkbox" name="pickup" role="switch"><span></span>Customers may collect from the shop</label>
+                    <div class="delivery-areas" id="deliveryAreas"></div>
+                    <button type="button" class="soft-button" id="addDeliveryArea">Add an area</button>
+                    <p class="settings-hint">Write 0 for free delivery. Customers from somewhere else choose “Another area”, and you tell them the price when you call.</p>
+                    <button type="submit" class="settings-save">Save</button>
+                    <p role="status" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section class="for-managers">
+                <div class="settings-about"><h3>Shop details</h3><p>Printed on receipts, quotations and reports.</p></div>
+                <form id="storeProfileForm">
+                    <label>Shop name<input name="name" required maxlength="160"></label>
+                    <label>Address<textarea name="address" rows="2" maxlength="500"></textarea></label>
+                    <label>Phone<input name="phone" type="tel" maxlength="80"></label>
+                    <label>Email<input name="email" type="email" maxlength="200"></label>
+                    <button type="submit" class="settings-save">Save</button>
+                    <p id="storeProfileStatus" role="status" aria-live="polite"></p>
+                </form>
+            </section>
+
+            <section>
+                <div class="settings-about"><h3>This device</h3><p id="signedInAs"></p></div>
+                <div>
+                    <fieldset class="theme-choice"><legend>Colours</legend><label><input type="radio" name="adminTheme" value="light"><span>Light</span></label><label><input type="radio" name="adminTheme" value="dark"><span>Dark</span></label></fieldset>
+                    <h4>New order messages</h4>
+                    <p id="notification-status" aria-live="polite"></p>
+                    <button type="button" id="enable-order-notifications" class="soft-button">Turn on</button>
+                    <details hidden>
+                        <summary>Change my password</summary>
+                        <form id="changePasswordForm">
+                            <label>Present password<input type="password" name="current" autocomplete="current-password" required></label>
+                            <label>New password<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+                            <button type="submit" class="settings-save">Change password</button>
+                            <p role="status" aria-live="polite"></p>
+                        </form>
+                    </details>
+                    <button type="button" id="adminLogoutButton" class="soft-button" style="display: none;">Sign out</button>
+                </div>
+            </section>
+
+            <details class="admin-advanced is-owner">
                 <summary>Photo storage (for setup)</summary>
                 <p>Moves older photos out of the database so the shop loads faster. Every photo is kept. Make a backup first.</p>
                 <button type="button" id="migrateProductImagesButton">Move older photos</button>
@@ -732,11 +207,15 @@
     ========================== -->
 
     <script src="api-config.js"></script>
-    <script src="admin-ui.js?v=20261202-admin-ui-8"></script>
-    <script src="admin.js?v=20261202-admin-ui-8"></script>
-    <script src="admin-editor.js?v=20261202-admin-ui-8"></script>
-    <script src="admin-login.js?v=20261202-admin-ui-8"></script>
-    <script src="admin-documents.js?v=20261202-admin-ui-8"></script>
+    <script src="admin-ui.js?v=20261203-admin-ui-19"></script>
+    <script src="admin.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-login.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-documents.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-shop.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-orders.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-customers.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-products.js?v=20261203-admin-ui-19"></script>
+    <script src="admin-account.js?v=20261203-admin-ui-19"></script>
 
 
 </body>
@@ -744,7 +223,7 @@
 </html>
 
 <script src="admin-access.js"></script>
-<script src="admin-pwa.js?v=20261202-admin-ui-8"></script>
+<script src="admin-pwa.js?v=20261203-admin-ui-19"></script>
 
 
 

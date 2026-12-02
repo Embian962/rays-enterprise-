@@ -11,8 +11,9 @@ function showAdminMessage(message, tone) {
         box = document.createElement("div");
         box.id = "admin-message";
         box.className = "admin-toast";
-        document.body.appendChild(box);
     }
+    // Inside an open window, or it would be hidden behind it.
+    (Array.from(document.querySelectorAll("dialog[open]")).pop() || document.body).appendChild(box);
     const isError = tone === "error";
     box.setAttribute("role", isError ? "alert" : "status");
     box.classList.toggle("is-error", isError);
@@ -76,18 +77,7 @@ function askAdmin(question) {
     document.getElementById("admin-more-backdrop")?.addEventListener("click", function() { setMore(false); });
     document.addEventListener("keydown", function(event) { if (event.key === "Escape") setMore(false); });
 
-    document.addEventListener("admin:view", function(event) {
-        const view = event.detail;
-        let inBar = false;
-        bar.querySelectorAll("[data-view]").forEach(function(button) {
-            const active = button.dataset.view === view;
-            inBar = inBar || active;
-            if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
-        });
-        if (inBar) more.removeAttribute("aria-current"); else more.setAttribute("aria-current", "page");
-        sidebar.querySelectorAll("a[data-view]").forEach(function(link) {
-            if (link.dataset.view === view) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
-        });
+    document.addEventListener("admin:view", function() {
         window.scrollTo({ top: 0, behavior: "instant" });
     });
 }());
@@ -98,40 +88,3 @@ function setAdminTabBadge(id, count) {
     badge.textContent = count > 99 ? "99+" : count;
     badge.hidden = !count;
 }
-
-// Keep an unfinished new product on this phone until it is saved or cancelled.
-// Photos can't be kept by the browser, so they need choosing again.
-(function setupProductDraft() {
-    const form = document.getElementById("productForm");
-    const KEY = "rays-admin-product-draft";
-    if (!form) return;
-    const fields = function() { return Array.from(form.querySelectorAll("input[id]:not([type=file]):not([type=hidden]), select[id], textarea[id]")); };
-    const note = document.createElement("p");
-    note.className = "admin-draft-note";
-    note.hidden = true;
-    note.textContent = "We kept the product you hadn't finished. Please choose its photos again.";
-    form.prepend(note);
-
-    try {
-        const draft = JSON.parse(localStorage.getItem(KEY) || "null");
-        if (draft) {
-            fields().forEach(function(field) {
-                if (!(field.id in draft)) return;
-                if (field.type === "checkbox") field.checked = draft[field.id]; else field.value = draft[field.id];
-            });
-            note.hidden = false;
-        }
-    } catch (error) { /* ignore an unreadable draft */ }
-
-    form.addEventListener("input", function() {
-        const draft = {};
-        fields().forEach(function(field) { draft[field.id] = field.type === "checkbox" ? field.checked : field.value; });
-        const typed = fields().some(function(field) { return field.tagName !== "SELECT" && field.type !== "checkbox" && field.value.trim(); });
-        try { if (typed) localStorage.setItem(KEY, JSON.stringify(draft)); else localStorage.removeItem(KEY); } catch (error) { /* storage unavailable */ }
-    });
-    // Fires after a successful save and when the owner cancels.
-    form.addEventListener("reset", function() {
-        note.hidden = true;
-        try { localStorage.removeItem(KEY); } catch (error) { /* storage unavailable */ }
-    });
-}());
