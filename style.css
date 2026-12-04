@@ -2680,3 +2680,17 @@ body.dark-mode ::placeholder { color: #93a7a5; }
 #my-orders .my-order-total { border-top: 1px solid var(--line); color: var(--ink); background: transparent; }
 #my-orders button { border: 1px solid #c9d3d0; border-radius: 999px; color: var(--brand) !important; background: var(--surface) !important; font-weight: 700; box-shadow: none; transform: none; }
 body.dark-mode #cart .remove-cart-button, body.dark-mode .remove-cart-button { color: #ff9b8f !important; }
+
+/* Dark mode is an icon at the top. */
+header.shop-header .header-theme { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 50%; color: #fff; background: transparent; box-shadow: none; cursor: pointer; }
+header.shop-header .header-theme:hover { color: #fff; background: rgba(255, 255, 255, .14); box-shadow: none; transform: none; }
+header.shop-header .header-theme .icon { width: 23px; height: 23px; }
+header.shop-header .header-theme:focus-visible { outline: 3px solid #fff; outline-offset: -2px; }
+@media (max-width: 599px) { header.shop-header .customer-top-actions { gap: 0; } header.shop-header .header-theme { width: 44px; } }
+@media (max-width: 400px) { .shop-header-row { gap: 4px; } header.shop-header .shop-brand-text p { display: none; } }
+/* Something changed in My Orders. */
+.menu-count[hidden] { display: none; }
+.menu-count.is-new { color: #fff; background: #b3261e; font-weight: 800; } body.dark-mode .menu-count.is-new { color: #fff; background: #b3261e; }
+header.shop-header .customer-menu-toggle { position: relative !important; }
+body.has-order-updates .customer-menu-toggle::after { content: ""; position: absolute; top: 7px; right: 5px; width: 11px; height: 11px; border: 2px solid var(--brand); border-radius: 50%; background: #ff8a3d; }
+body.customer-sidebar-open .shop-message { visibility: hidden; }

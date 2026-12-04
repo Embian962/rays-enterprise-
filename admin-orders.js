@@ -104,6 +104,7 @@
         const digits = orderPhoneDigits(order.customerPhone);
         const hello = encodeURIComponent("Hello " + order.customerName + ", this is Ray's Enterprise about your order " + order.orderNumber + ".").replace(/'/g, "%27");
         const place = orderDrawer.scrollTop;
+        const messages = orderDrawer.querySelectorAll(":scope > .admin-toast, :scope > .notice-card");
         orderDrawer.innerHTML = '<div class="drawer-inside"><div class="drawer-head"><div><h2>Order ' + escape(order.orderNumber) + "</h2><p>" + escape(timeText(order.createdAt)) + "</p></div>" + CLOSE + "</div>" +
             '<div class="order-steps" role="group" aria-label="Status">' + STATUSES.slice(0, 3).map(function(item) { return '<button type="button" data-set="' + item[0] + '" aria-pressed="' + (item[0] === status) + '">' + item[1] + "</button>"; }).join("") + "</div>" + (status === "Cancelled" ? '<p class="order-cancelled">This order was cancelled.</p>' : "") +
             '<section><h3>' + escape(order.customerName) + "</h3><p>" + escape(order.customerPhone || "No phone") + '</p><p class="order-place">' + escape(placeOf(order)) + "</p>" + (order.customerNotes ? '<p class="order-note">“' + escape(order.customerNotes) + "”</p>" : "") +
@@ -114,10 +115,12 @@
             }).join("") + (isPickup(order) ? "" : '<p class="order-delivery"><span>Delivery' + (order.deliveryArea ? " to " + escape(order.deliveryArea) : "") + "</span><b>" + (order.deliveryFee ? money(order.deliveryFee) : order.deliveryArea && order.deliveryArea !== "Another area" ? "Free" : "Not added") + "</b></p>") + '<p class="order-total"><span>Total</span><strong>' + money(order.total) + "</strong></p></section>" +
             '<section class="order-payment"><div><strong>' + escape(payment(order)) + '</strong><span class="' + (isPaid(order) ? "is-paid" : "is-unpaid") + '">' + (isPaid(order) ? "Paid" : "Not paid yet") + "</span>" + (order.paymentReference ? "<span>M-Pesa code " + escape(order.paymentReference) + "</span>" : "") + "</div>" + (isPaid(order) || status === "Cancelled" ? "" : '<button type="button" class="soft-button" data-paid>Mark as paid</button>') + "</section>" +
             '<div class="drawer-actions">' + (status === "Completed" ? '<button type="button" class="till-primary" data-receipt>Receipt</button>' : "") + (status === "Cancelled" ? "" : '<button type="button" class="quiet-danger" data-set="Cancelled">Cancel order</button>') + (isCashier() ? "" : '<button type="button" class="quiet-danger" data-delete>Delete</button>') + "</div></div>";
+        orderDrawer.append(...messages);
         orderDrawer.scrollTop = place;
     };
     const saveOrder = async function(order, change) {
         const updated = await getJson("/api/orders/" + order.id, { method: "PATCH", body: JSON.stringify(change) });
+        if (change.status) showAdminMessage("Order " + order.orderNumber + " is " + { Pending: "marked new again.", Processing: "being prepared. The customer sees it in My Orders.", Completed: "completed." }[change.status]);
         sharedOrders = sharedOrders.map(function(item) { return Number(item.id) === Number(order.id) ? updated : item; });
         updateDashboard();
         renderSharedOrders();
