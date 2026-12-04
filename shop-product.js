@@ -66,13 +66,13 @@ function addToCart(productName, color, quantity) {
     // The stock is shared by all colours of a product.
     const inCart = cart.reduce(function(sum, item) { return sum + (item.name === product.name ? Number(item.quantity) : 0); }, 0);
     const added = Math.min(wanted, stock - inCart);
-    if (added <= 0) return stop("You already have all " + stock + " of them in your cart.");
+    if (added <= 0) return stop("All we have of this one is already in your cart.");
     const line = cart.find(function(item) { return item.name === product.name && item.color === (color || ""); });
     if (line) line.quantity = Number(line.quantity) + added;
     else cart.push({ id: product.id, name: product.name, image: photoAt(product, getProductImages(product)[0], 400), price: price, quantity: added, stock: stock, color: color || "" });
     displayCart();
     document.querySelectorAll('a[href="#cart"]').forEach(function(link) { link.classList.remove("is-bouncing"); void link.offsetWidth; link.classList.add("is-bouncing"); });
-    showShopToast(added < wanted ? "Only " + added + " more added: that's all we have." : (added > 1 ? added + " × " : "") + name + " added", "View cart", function() { closeProductWindow(); showCart(); }, "", product);
+    showShopToast(added < wanted ? "Added all we have of this one" : (added > 1 ? added + " × " : "") + name + " added", "View cart", function() { closeProductWindow(); showCart(); }, "", product);
     return true;
 }
 // The button says it worked, then goes back to normal.
@@ -124,7 +124,7 @@ function openProductDetails(product) {
         (photos.length > 1 ? '<button type="button" class="photo-turn is-previous" aria-label="Previous photo">‹</button><button type="button" class="photo-turn is-next" aria-label="Next photo">›</button><span class="photo-count" aria-live="polite">1 / ' + photos.length + "</span>" : "") + "</div>" +
         (photos.length > 1 ? '<div class="product-photo-list">' + photos.map(function(photo, index) { return '<button type="button" data-photo="' + index + '" aria-label="Photo ' + (index + 1) + '" aria-pressed="' + (index === 0) + '">' + productPicture(product, photo, 400) + "</button>"; }).join("") + "</div>" : "") + "</div>" +
         '<div class="product-words"><button type="button" class="product-category-link">' + escapeProductHtml(group.label) + '</button><h2 id="product-window-title">' + escapeProductHtml(name) + '</h2><p class="product-price">' + priceHtml(product) + "</p>" +
-        (stock <= 0 ? '<p class="stock-note is-out">Sold out</p>' : stock <= 3 ? '<p class="stock-note is-low">Only ' + stock + " left</p>" : "") +
+        (stock <= 0 ? '<p class="stock-note is-out">Sold out</p>' : "") +
         (product.description ? '<p class="product-description">' + escapeProductHtml(product.description) + "</p>" : "") +
         (colors.length ? '<fieldset class="colour-choices"><legend>Colour</legend>' + colors.map(function(color, index) { return '<label><input type="radio" name="details-colour" value="' + escapeProductHtml(color) + '"' + (index ? "" : " checked") + "><span>" + escapeProductHtml(displayName(color)) + "</span></label>"; }).join("") + "</fieldset>" : "") +
         '<div class="product-buy">' + (canBuy ? '<span class="quantity" role="group" aria-label="Quantity"><button type="button" data-step="-1" aria-label="One less">−</button><output>1</output><button type="button" data-step="1" aria-label="One more">+</button></span><button type="button" class="add-to-cart product-details-add" data-label="Add to cart">Add to cart</button>' : "") + "</div>" +
@@ -157,6 +157,7 @@ function openProductDetails(product) {
         else if (button.matches(".is-next")) showPhoto(photoIndex + 1);
         else if (button.dataset.photo) showPhoto(Number(button.dataset.photo));
         else if (button.dataset.step) {
+            if (quantity + Number(button.dataset.step) > stock) showShopToast("That's all we have of this one right now.", null, null, "warning");
             quantity = Math.min(stock, Math.max(1, quantity + Number(button.dataset.step)));
             find(".quantity output").textContent = quantity;
             const add = find(".add-to-cart");

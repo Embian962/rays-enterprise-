@@ -7,6 +7,7 @@ import pg from "pg";
 import sharp from "sharp";
 import { ensureAccountSchema, setupAccounts } from "./accounts.js";
 import { ensureSettingsSchema, setupDailySummary } from "./daily-summary.js";
+import { createNotifications, ensureNotificationSchema, nameOf } from "./notifications.js";
 
 const { Pool } = pg;
 const app = express();
@@ -370,7 +371,8 @@ const recordLoginFailure = req => {
 };
 
 const clearLoginFailures = req => loginFailures.delete(loginClientKey(req));
-const { isAdmin, isManager, isOwner } = setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, loginBlockedFor, recordLoginFailure, clearLoginFailures, siteAddress });
+const { notify, stockChanged, routes: notificationRoutes, money: moneyText, niceName } = createNotifications({ pool });
+const { isAdmin, isManager, isOwner } = setupAccounts({ notify, app, pool, asyncRoute, safeEqual, signToken, loginBlockedFor, recordLoginFailure, clearLoginFailures, siteAddress });
 
 // What a product is sold for: the sale price, when there is a real one.
 const sellingPrice = product => {
@@ -791,6 +793,7 @@ app.post("/api/products", isManager, asyncRoute(async (req, res) => {
     "INSERT INTO products (name, price, stock, category, colors, image, images, featured, sale_price, description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
     [product.name, product.price, product.stock, product.category, JSON.stringify(product.colors), storedPrimaryImage, JSON.stringify(productImages), product.featured, product.salePrice, product.description]
   );
+  notify({ kind: "product", title: `New product: ${niceName(product.name)}`, body: `${product.price ? moneyText(sellingPrice(rows[0])) : "No price yet"} · ${product.stock} in stock · by ${nameOf(req.admin)}`, view: "products", target: rows[0].id, managersOnly: true, actor: req.admin });
   res.status(201).json(publicProduct(rows[0]));
 }));
 
@@ -817,6 +820,13 @@ app.put("/api/products/:id", isManager, asyncRoute(async (req, res) => {
     [product.name, product.price, product.stock, product.category, JSON.stringify(product.colors), primaryImage, JSON.stringify(productImages), product.featured, product.salePrice, product.description, req.params.id]
   );
   if (!rows[0]) return res.status(404).json({ error: "Product not found." });
+  const was = current[0];
+  const changes = [
+    was.name !== product.name && "name", sellingPrice(was) !== sellingPrice(rows[0]) && `price ${moneyText(sellingPrice(was))} → ${moneyText(sellingPrice(rows[0]))}`,
+    Number(was.stock) !== product.stock && `stock ${Number(was.stock)} → ${product.stock}`, JSON.stringify(storedImages) !== JSON.stringify(productImages) && "photos",
+    String(was.description || "") !== product.description && "description", was.category !== product.category && "category", JSON.stringify(was.colors || []) !== JSON.stringify(product.colors) && "colours"
+  ].filter(Boolean);
+  if (changes.length) notify({ kind: "product", title: `${niceName(product.name)} was changed`, body: `${changes.join(", ")} · by ${nameOf(req.admin)}`, view: "products", target: rows[0].id, managersOnly: true, actor: req.admin });
   res.json(publicProduct(rows[0]));
 }));
 
@@ -866,8 +876,9 @@ app.post("/api/admin/migrate-images", isOwner, asyncRoute(async (req, res) => {
   res.json({ migratedProducts, migratedImages, leftForLater, lastId, remainingProducts: Math.max(0, waiting.length - limit) });
 }));
 app.delete("/api/products/:id", isManager, asyncRoute(async (req, res) => {
-  const result = await pool.query("DELETE FROM products WHERE id=$1", [req.params.id]);
+  const result = await pool.query("DELETE FROM products WHERE id=$1 RETURNING name", [req.params.id]);
   if (!result.rowCount) return res.status(404).json({ error: "Product not found." });
+  notify({ kind: "product", title: `${niceName(result.rows[0].name)} was deleted`, body: `By ${nameOf(req.admin)}`, view: "products", managersOnly: true, actor: req.admin });
   res.status(204).end();
 }));
 
@@ -889,6 +900,7 @@ app.post("/api/offline-sales", isAdmin, asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const normalized = [];
+    const stockMoves = [];
     for (const item of items) {
       const productId = Number(item.productId || item.id);
       const quantity = Math.floor(Number(item.quantity));
@@ -901,6 +913,7 @@ app.post("/api/offline-sales", isAdmin, asyncRoute(async (req, res) => {
       if (decrement) await client.query("UPDATE products SET stock=stock-$1, updated_at=NOW() WHERE id=$2", [decrement, productId]);
       const unitPrice = Number(item.unitPrice ?? sellingPrice(product)) || 0;
       if (unitPrice < 0) throw new Error("A selling price can't be less than zero.");
+      stockMoves.push({ id: productId, name: product.name, before: Number(product.stock || 0), after: Number(product.stock || 0) - decrement });
       normalized.push({ productId, productName: product.name, quantity, unitPrice, shortage, lineTotal: quantity * unitPrice, unitCost: product.cost_price });
     }
     const total = normalized.reduce((sum, item) => sum + item.lineTotal, 0);
@@ -908,6 +921,9 @@ app.post("/api/offline-sales", isAdmin, asyncRoute(async (req, res) => {
     for (const item of normalized) await client.query("INSERT INTO offline_sale_items (sale_id, product_id, product_name, quantity, unit_price, shortage, line_total, unit_cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [sale.rows[0].id, item.productId, item.productName, item.quantity, item.unitPrice, item.shortage, item.lineTotal, item.unitCost]);
     const receipt = await makeReceipt(client, "offline", sale.rows[0].id, servedBy);
     await client.query("COMMIT");
+    const pieces = normalized.reduce((sum, item) => sum + item.quantity, 0);
+    notify({ kind: "sale", title: `In-shop sale: ${moneyText(total)}`, body: `${pieces} ${pieces === 1 ? "item" : "items"} · ${sale.rows[0].payment_method} · by ${String(servedBy).trim().slice(0, 60) || nameOf(req.admin)}`, view: "receipts", target: receipt?.id || "", managersOnly: true, actor: req.admin });
+    stockChanged(stockMoves);
     res.status(201).json({ ...sale.rows[0], items: normalized.map(({ unitCost: _cost, ...item }) => item), receipt });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -938,8 +954,9 @@ app.patch("/api/products/:id/stock", isManager, asyncRoute(async (req, res) => {
   }
   if (!set.length) throw badRequest("Nothing to save.");
   values.push(Number(req.params.id) || 0);
-  const { rows } = await pool.query(`UPDATE products SET ${set.join(", ")}, updated_at=NOW() WHERE id=$${values.length} RETURNING id, stock, cost_price`, values);
+  const { rows } = await pool.query(`UPDATE products p SET ${set.join(", ")}, updated_at=NOW() FROM (SELECT id, stock AS stock_before FROM products WHERE id=$${values.length} FOR UPDATE) old WHERE p.id=old.id RETURNING p.id, p.name, p.stock, p.cost_price, old.stock_before`, values);
   if (!rows[0]) return res.status(404).json({ error: "Product not found." });
+  if (stock !== undefined && Number(rows[0].stock_before) !== stock) notify({ kind: "product", title: `Stock of ${niceName(rows[0].name)} changed`, body: `${Number(rows[0].stock_before)} → ${stock} · by ${nameOf(req.admin)}`, view: "products", target: rows[0].id, managersOnly: true, actor: req.admin });
   res.json({ id: rows[0].id, stock: Number(rows[0].stock), costPrice: rows[0].cost_price === null ? null : Number(rows[0].cost_price) });
 }));
 
@@ -999,7 +1016,9 @@ app.post("/api/purchases", isManager, asyncRoute(async (req, res) => {
   } finally {
     client.release();
   }
-  res.status(201).json((await purchaseList("WHERE p.id=$1", [id]))[0]);
+  const saved = (await purchaseList("WHERE p.id=$1", [id]))[0];
+  notify({ kind: "purchase", title: `Goods bought: ${moneyText(saved.total)}`, body: `${saved.supplier || "Supplier not named"} · by ${nameOf(req.admin)}`, view: "purchases", managersOnly: true, actor: req.admin });
+  res.status(201).json(saved);
 }));
 
 // For a purchase saved by mistake: takes the goods out of stock again.
@@ -1008,11 +1027,12 @@ app.delete("/api/purchases/:id", isManager, asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const id = Number(req.params.id) || 0;
-    const found = await client.query("SELECT id FROM purchases WHERE id=$1 FOR UPDATE", [id]);
+    const found = await client.query("SELECT id, total, supplier FROM purchases WHERE id=$1 FOR UPDATE", [id]);
     if (!found.rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Purchase not found." }); }
     await client.query("UPDATE products p SET stock=GREATEST(p.stock - i.quantity, 0), updated_at=NOW() FROM purchase_items i WHERE i.purchase_id=$1 AND i.product_id=p.id", [id]);
     await client.query("DELETE FROM purchases WHERE id=$1", [id]);
     await client.query("COMMIT");
+    notify({ kind: "purchase", title: `Purchase undone: ${moneyText(found.rows[0].total)}`, body: `${found.rows[0].supplier || "Supplier not named"} · by ${nameOf(req.admin)}`, view: "purchases", managersOnly: true, actor: req.admin });
     res.status(204).end();
   } catch (error) {
     await client.query("ROLLBACK");
@@ -1084,7 +1104,8 @@ async function buildSalesReport(from, to) {
   };
 }
 
-setupDailySummary({ app, pool, asyncRoute, isAdmin, isOwner, nairobiDay, buildSalesReport, getCatalog, siteAddress });
+notificationRoutes({ app, asyncRoute, isAdmin });
+setupDailySummary({ notify, app, pool, asyncRoute, isAdmin, isOwner, nairobiDay, buildSalesReport, getCatalog, siteAddress });
 
 app.get("/api/admin/report", isManager, asyncRoute(async (req, res) => {
   const { from = "", to = "" } = req.query;
@@ -1152,6 +1173,7 @@ app.post("/api/quotations", isAdmin, asyncRoute(async (req, res) => {
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *
   `, [customerName, String(body.customerPhone || "").trim().slice(0, 80), String(body.customerEmail || "").trim().slice(0, 200), serviceProvider, String(body.notes || "").trim().slice(0, 2000), JSON.stringify(items), JSON.stringify(storeProfile), total]);
   const quote = rows[0];
+  notify({ kind: "quotation", title: `Quotation for ${customerName}`, body: `${moneyText(total)} · by ${serviceProvider || nameOf(req.admin)}`, view: "quotations", target: quote.id, actor: req.admin });
   res.status(201).json({ ...quote, quotation_number: `Q-${String(quote.id).padStart(6, "0")}`, total: Number(quote.total) });
 }));
 
@@ -1298,6 +1320,7 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
     await client.query("BEGIN");
     const orderItems = [];
     const itemCosts = {};
+    const stockMoves = [];
     for (const item of requestedItems) {
       const { rows } = await client.query("SELECT id, name, price, sale_price, stock, cost_price, image, image_url, images FROM products WHERE id=$1 FOR UPDATE", [item.productId]);
       const product = rows[0];
@@ -1306,9 +1329,10 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
         throw Object.assign(new Error(`"${product.name}" doesn't have a price yet. Please ask us on WhatsApp.`), { status: 409 });
       }
       if (Number(product.stock) < item.quantity) {
-        throw Object.assign(new Error(`Sorry, only ${Number(product.stock)} of "${product.name}" left in stock.`), { status: 409 });
+        throw Object.assign(new Error(`Sorry, we don't have that many of "${product.name}" any more. Your cart now has what we can give you.`), { status: 409 });
       }
       await client.query("UPDATE products SET stock = stock - $1, updated_at=NOW() WHERE id=$2", [item.quantity, product.id]);
+      stockMoves.push({ id: Number(product.id), name: product.name, before: Number(product.stock), after: Number(product.stock) - item.quantity });
       if (product.cost_price !== null) itemCosts[product.id] = Number(product.cost_price);
       orderItems.push({ id: Number(product.id), name: product.name, image: orderItemImage(product), color: item.color, price: sellingPrice(product), quantity: item.quantity });
     }
@@ -1332,7 +1356,11 @@ app.post("/api/orders", asyncRoute(async (req, res) => {
       [name, cleanOrderText(customerEmail, 200).toLowerCase() || null, phone, location, cleanOrderText(customerNotes, 1000), JSON.stringify(orderItems), total, method, paymentStatus, paymentReference || null, requestId, JSON.stringify(itemCosts), pickup ? "pickup" : "delivery", area ? area.name : pickup ? "" : areaName, deliveryFee]
     );
     await client.query("COMMIT");
-    res.status(201).json(serializeOrder(rows[0]));
+    const placed = serializeOrder(rows[0]);
+    const pieces = orderItems.reduce((sum, item) => sum + item.quantity, 0);
+    notify({ kind: "order", title: `New order ${placed.orderNumber}: ${moneyText(total)}`, body: [name, `${pieces} ${pieces === 1 ? "item" : "items"}`, pickup ? "collects from the shop" : areaName || location, paymentReference && `check M-Pesa ${paymentReference}`].filter(Boolean).join(" · "), view: "orders", target: placed.id, loud: true });
+    stockChanged(stockMoves);
+    res.status(201).json(placed);
   } catch (error) {
     await client.query("ROLLBACK");
     if (error.code === "23505" && requestId) {
@@ -1366,6 +1394,7 @@ app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
   try {
   await client.query("BEGIN");
   if (restock === true && status === "Cancelled") await returnOrderStock(client, req.params.id);
+  const before = (await client.query("SELECT status, payment_status FROM orders WHERE id=$1 FOR UPDATE", [req.params.id])).rows[0];
   const { rows } = await client.query(
     "UPDATE orders SET status=COALESCE($1,status), payment_status=COALESCE($2,payment_status), completed_at=CASE WHEN $1 = 'Completed' THEN COALESCE(completed_at, NOW()) WHEN $1 IS NOT NULL AND $1 <> 'Completed' THEN NULL ELSE completed_at END WHERE id=$3 RETURNING *",
         [status, paymentStatus, req.params.id]
@@ -1373,7 +1402,11 @@ app.patch("/api/orders/:id", isAdmin, asyncRoute(async (req, res) => {
   if (!rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Order not found." }); }
   if (status === "Completed") await makeReceipt(client, "online", rows[0].id);
   await client.query("COMMIT");
-  res.json(serializeOrder(rows[0]));
+  const order = serializeOrder(rows[0]);
+  const by = `${order.customerName} · ${moneyText(order.total)} · by ${nameOf(req.admin)}`;
+  if (status && before.status !== order.status) notify({ kind: order.status === "Cancelled" ? "cancelled" : "order-step", title: `Order ${order.orderNumber} ${{ Pending: "is marked new again", Processing: "is being prepared", Completed: "is completed", Cancelled: "was cancelled" }[order.status] || "changed"}`, body: by, view: "orders", target: order.id, actor: req.admin });
+  if (paymentStatus && before.payment_status !== order.paymentStatus && order.paymentStatus === "Paid") notify({ kind: "paid", title: `Order ${order.orderNumber} is paid`, body: by, view: "orders", target: order.id, actor: req.admin });
+  res.json(order);
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -1386,9 +1419,11 @@ app.delete("/api/orders/:id", isManager, asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     if (String(req.query.restock || "") === "1") await returnOrderStock(client, req.params.id);
-    const result = await client.query("DELETE FROM orders WHERE id=$1", [req.params.id]);
+    const result = await client.query("DELETE FROM orders WHERE id=$1 RETURNING id, order_number, customer_name, total", [req.params.id]);
     if (!result.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Order not found." }); }
     await client.query("COMMIT");
+    const gone = result.rows[0];
+    notify({ kind: "cancelled", title: `Order No.${String(gone.order_number || gone.id).padStart(3, "0")} was deleted`, body: `${gone.customer_name} · ${moneyText(gone.total)} · by ${nameOf(req.admin)}`, view: "orders", managersOnly: true, actor: req.admin });
     res.status(204).end();
   } catch (error) {
     await client.query("ROLLBACK");
@@ -1472,6 +1507,8 @@ app.post("/api/reviews", asyncRoute(async (req, res) => {
     }
     throw error;
   }
+  const stars = Math.min(5, Math.max(0, Math.round(Number(rating) || 0)));
+  notify({ kind: "review", title: `New review: ${stars} ${stars === 1 ? "star" : "stars"}`, body: `${String(customerName || "A customer").slice(0, 60)}: ${String(comment || "").slice(0, 140)}`, view: "feedback", target: rows[0].id, loud: true });
   res.status(201).json(serializeReview(rows[0]));
 }));
 
@@ -1494,6 +1531,7 @@ app.post("/api/contact-messages", asyncRoute(async (req, res) => {
     "INSERT INTO contact_messages (customer_name, customer_phone, message) VALUES ($1,$2,$3) RETURNING *",
     [name, String(customerPhone || "").trim().slice(0, 30) || null, text]
   );
+  notify({ kind: "message", title: `Message from ${name}`, body: text.slice(0, 160), view: "messages", target: rows[0].id, loud: true });
   res.status(201).json(rows[0]);
 }));
 
@@ -1514,6 +1552,7 @@ await ensureProductSchema();
 await ensureSharedDataSchema();
 await ensureAccountSchema(pool);
 await ensureSettingsSchema(pool);
+await ensureNotificationSchema(pool);
 app.listen(port, () => {
   console.log(`Ray's Enterprise API listening on port ${port}`);
   getCatalog().catch(error => console.error("Could not prepare the product list:", error.message));

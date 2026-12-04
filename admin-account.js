@@ -30,53 +30,38 @@
     wireShow(form);
 
     // ---------- Google ----------
-    const googleButton = document.getElementById("adminGoogleButton");
-    const supabaseUrl = window.RAYS_ADMIN_SUPABASE_URL || window.RAYS_SUPABASE_URL;
-    let googleClient = null;
-    const loadGoogle = async function() {
-        if (googleClient) return googleClient;
+    // Google's own button, so signing in does not depend on any other service.
+    const googleBox = document.getElementById("adminGoogle");
+    const setupGoogle = async function() {
+        if (sessionStorage.getItem("rays-admin-token")) return;
+        const answer = await fetch(apiUrl + "/api/admin/sign-in-options");
+        const clientId = answer.ok ? (await answer.json()).googleClientId : "";
+        if (!clientId) return;
         await new Promise(function(resolve, reject) {
             const library = document.createElement("script");
-            library.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js";
+            library.src = "https://accounts.google.com/gsi/client";
             library.onload = resolve;
-            library.onerror = function() { library.remove(); reject(new Error("Google sign-in couldn't load. Check your connection.")); };
+            library.onerror = reject;
             document.head.appendChild(library);
         });
-        // Kept apart from the customers' sign-in on the same website.
-        googleClient = window.supabase.createClient(supabaseUrl, window.RAYS_SUPABASE_ANON_KEY || "", { auth: { storageKey: "rays-admin-google", storage: window.sessionStorage, autoRefreshToken: false, detectSessionInUrl: false } });
-        return googleClient;
+        window.google.accounts.id.initialize({
+            client_id: clientId, ux_mode: "popup", auto_select: false,
+            callback: function(answer) {
+                status.textContent = "Signing you in…";
+                post("/api/admin/google", { credential: answer.credential }).then(function(session) { enter(session.token); }).catch(function(error) { status.textContent = error.message; });
+            }
+        });
+        googleBox.hidden = false;
+        const place = googleBox.querySelector("[data-google]");
+        window.google.accounts.id.renderButton(place, { type: "standard", theme: "outline", size: "large", text: "continue_with", shape: "pill", locale: "en", width: Math.min(400, Math.max(200, Math.floor(place.clientWidth))) });
     };
-    googleButton.addEventListener("click", async function() {
-        googleButton.disabled = true;
-        status.textContent = "Opening Google…";
-        try {
-            const client = await loadGoogle();
-            try { sessionStorage.setItem("rays-admin-google-started", "1"); } catch (error) { /* only used for a clearer message */ }
-            const result = await client.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin + "/admin", queryParams: { prompt: "select_account" } } });
-            if (result.error) throw result.error;
-        } catch (error) { status.textContent = error.message; googleButton.disabled = false; }
-    });
+    setupGoogle().catch(function() { /* the username and password still work */ });
 
     const parts = new URLSearchParams(window.location.hash.slice(1));
     const clearAddress = function() { history.replaceState(null, "", window.location.pathname); };
 
-    if (parts.get("access_token")) {
-        // Back from Google. Only a sign-in started on this page is used.
-        const accessToken = parts.get("access_token");
-        clearAddress();
-        let started = false;
-        try { started = sessionStorage.getItem("rays-admin-google-started") === "1"; sessionStorage.removeItem("rays-admin-google-started"); } catch (error) { /* treated as not started */ }
-        if (started && !sessionStorage.getItem("rays-admin-token")) {
-            status.textContent = "Signing you in…";
-            post("/api/admin/google", { accessToken: accessToken }).then(function(answer) { enter(answer.token); }).catch(function(error) { status.textContent = error.message; });
-        }
-    } else if (parts.get("error_description")) {
-        clearAddress();
-        status.textContent = "Google sign-in did not finish. Please try again.";
-    }
-
     // A link opened while this page is already open only changes the part after the #.
-    window.addEventListener("hashchange", function() { if (/^#(invite|access_token)=/.test(window.location.hash)) window.location.reload(); });
+    window.addEventListener("hashchange", function() { if (/^#invite=/.test(window.location.hash)) window.location.reload(); });
 
     // ---------- Accepting an invitation ----------
     const inviteForm = document.getElementById("adminInviteForm");
@@ -267,20 +252,8 @@
     // ---------- This device ----------
     const themes = panel.querySelectorAll("input[name=adminTheme]");
     themes.forEach(function(choice) {
-        choice.addEventListener("change", function() {
-            document.body.classList.toggle("admin-dark", choice.value === "dark");
-            try { localStorage.setItem("rays-admin-theme", choice.value); } catch (error) { /* only for now */ }
-        });
+        choice.addEventListener("change", function() { window.setAdminTheme(choice.value); });
     });
-    const bell = document.getElementById("enable-order-notifications");
-    const bellNote = document.getElementById("notification-status");
-    const drawBell = function() {
-        const state = "Notification" in window ? Notification.permission : "none";
-        bell.style.display = "";
-        bell.hidden = state !== "default";
-        bellNote.textContent = state === "granted" ? "On. This device tells you about new orders while the admin is open." : state === "denied" ? "Blocked by this browser. Tap the lock beside the web address, then allow notifications." : state === "none" ? "This browser can't show notifications." : "Get a message on this device when an order comes in, while the admin is open.";
-    };
-    bell.addEventListener("click", function() { setTimeout(drawBell, 0); if ("Notification" in window) Promise.resolve(Notification.requestPermission()).then(drawBell); });
     const passwordForm = document.getElementById("changePasswordForm");
     passwordForm.addEventListener("submit", function(event) {
         event.preventDefault();
@@ -306,7 +279,6 @@
         setAdminRole(me.role);
         drawSummary();
         drawDelivery();
-        drawBell();
         if (isOwner()) loadPeople().catch(function(error) { peopleList.textContent = error.message; });
     };
     document.addEventListener("admin:view", function(event) {

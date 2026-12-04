@@ -437,9 +437,7 @@ main .admin-settings-panel h3, main .admin-messages h3 { color: var(--shop-ink);
 .admin-login form[hidden] { display: none; }
 .login-or { display: flex; align-items: center; gap: 14px; margin: 18px 0; color: #2f423e; font-size: .95rem; }
 .login-or::before, .login-or::after { content: ""; flex: 1; height: 1px; background: rgba(22, 48, 47, .3); }
-.google-button { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 54px; border: 2px solid #a7b5b1; border-radius: 14px; color: #16302f; background: #fff; font: inherit; font-size: 1.04rem; font-weight: 700; cursor: pointer; }
-.google-button:hover { border-color: #0f766e; }
-.google-button:disabled { opacity: .65; cursor: wait; }
+.google-place { display: grid; justify-items: center; min-height: 44px; color-scheme: light; }
 #adminInviteForm [data-fields] { display: flex; flex-direction: column; }
 #adminInviteForm [data-fields][hidden] { display: none; }
 #adminInviteForm small { margin-top: 5px; color: #2f423e; }
@@ -558,3 +556,29 @@ body.admin-dark .stock-low { color: #ffbd7a; }
 .settings-page .people-actions select { width: auto; min-height: 44px; margin: 0; padding: 6px 10px; }
 .people-actions { flex-wrap: wrap; align-items: center; }
 
+
+/* ---------- The top: dark mode, the bell and what it shows ---------- */
+.header-tools { display: flex; flex: none; align-items: center; gap: 4px; }
+.header-icon { position: relative; display: grid; place-items: center; width: 46px; height: 46px; margin: 0; padding: 0; border: 0; border-radius: 50%; color: #fff; background: none; cursor: pointer; }
+.header-icon:hover { background: rgba(255, 255, 255, .15); } .header-icon:focus-visible { outline: 3px solid #fff; outline-offset: -2px; }
+.header-icon .icon { width: 25px; height: 25px; }
+#admin-bell .nav-count { position: absolute; top: 1px; right: 0; margin: 0; }
+.notice-drawer ul { margin: 0 -24px 20px; padding: 0; list-style: none; }
+.notice-day { padding: 18px 24px 6px; color: var(--shop-muted); font-size: .95rem; font-weight: 700; }
+.notice-drawer li button { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; gap: 2px 14px; width: 100%; margin: 0; padding: 13px 24px; border: 0; border-radius: 0; color: var(--shop-ink); background: none; text-align: left; }
+.notice-drawer li button:hover { background: rgba(15, 118, 110, .09); }
+.notice-drawer li button:focus-visible { outline: 3px solid var(--shop-green); outline-offset: -3px; }
+.notice-drawer li button.is-unread { background: rgba(245, 180, 0, .14); }
+.notice-drawer li strong, .notice-card strong { display: block; line-height: 1.3; overflow-wrap: anywhere; } .notice-drawer li button:not(.is-unread) strong { font-weight: 600; }
+.notice-drawer li small, .notice-card small { display: block; margin-top: 2px; color: var(--shop-muted); font-size: .93rem; line-height: 1.4; overflow-wrap: anywhere; }
+.notice-drawer time { color: var(--shop-muted); font-size: .86rem; white-space: nowrap; }
+.notice-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; } .notice-icon .icon { width: 22px; height: 22px; }
+.notice-icon.is-orange { color: #7a3300; background: #ffdcb8; } .notice-icon.is-red { color: #8b1d13; background: #fbd9d3; } .notice-icon.is-green { color: #0b5a53; background: #d3ebe4; } .notice-icon.is-yellow { color: #6b4700; background: #ffe9a8; }
+.notice-card { position: fixed; top: 14px; right: 14px; left: auto; z-index: 3000; display: flex; align-items: center; width: min(400px, calc(100vw - 28px)); box-sizing: border-box; padding: 6px; border-radius: 18px; color: var(--shop-ink); background: var(--shop-card); box-shadow: 0 12px 44px rgba(10, 30, 30, .32); opacity: 0; transform: translateY(-16px); visibility: hidden; transition: opacity .2s, transform .2s, visibility .2s; }
+.notice-card.is-visible { opacity: 1; transform: none; visibility: visible; }
+.notice-card button { margin: 0; border: 0; color: inherit; background: none; font: inherit; cursor: pointer; }
+.notice-card-main { display: grid; flex: 1; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px; border-radius: 13px; text-align: left; }
+.notice-card-close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; } .notice-card-close .icon { width: 20px; height: 20px; }
+#device-notices [data-state].is-error { color: var(--shop-red); } #device-notices .switch { margin-top: 12px; font-size: 1rem; }
+@media (prefers-reduced-motion: reduce) { .notice-card { transition: none; } }
+@media (max-width: 600px) { .admin-toast { width: max-content; max-width: calc(100vw - 28px); } }

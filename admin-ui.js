@@ -24,6 +24,12 @@ function showAdminMessage(message, tone) {
     box._timer = setTimeout(function() { box.classList.remove("is-visible"); }, isError ? 6000 : 3000);
 }
 
+// A message stays visible when the window it was shown in closes.
+document.addEventListener("close", function(event) {
+    if (!event.target.matches?.("dialog")) return;
+    event.target.querySelectorAll(":scope > .admin-toast, :scope > .notice-card").forEach(function(message) { (Array.from(document.querySelectorAll("dialog[open]")).pop() || document.body).appendChild(message); });
+}, true);
+
 // Question with clearly named buttons. Resolves to true for the first button.
 function askAdmin(question) {
     return new Promise(function(resolve) {

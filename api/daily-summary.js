@@ -25,7 +25,7 @@ export async function ensureSettingsSchema(pool) {
   await pool.query("INSERT INTO shop_settings (id, summary_emails) VALUES (1, $1) ON CONFLICT (id) DO NOTHING", [String(process.env.OWNER_EMAIL || "").split(",").map(cleanEmail).filter(isEmail)]);
 }
 
-export function setupDailySummary({ app, pool, asyncRoute, isAdmin, isOwner, nairobiDay, buildSalesReport, getCatalog, siteAddress }) {
+export function setupDailySummary({ notify, app, pool, asyncRoute, isAdmin, isOwner, nairobiDay, buildSalesReport, getCatalog, siteAddress }) {
   const readSettings = async () => (await pool.query("SELECT *, to_char(summary_last_day, 'YYYY-MM-DD') AS last_day FROM shop_settings WHERE id=1")).rows[0];
   const show = settings => ({ summaryEnabled: settings.summary_enabled, summaryTime: settings.summary_time, summaryEmails: settings.summary_emails, lowStock: settings.low_stock, deliveryAreas: settings.delivery_areas, pickupEnabled: settings.pickup_enabled, sentAt: settings.summary_sent_at, error: settings.summary_error, emailReady: emailReady() });
 
@@ -102,6 +102,7 @@ export function setupDailySummary({ app, pool, asyncRoute, isAdmin, isOwner, nai
     if (new Set(areas.map(area => area.name.toLowerCase())).size !== areas.length) throw fail("The same area is in the list twice.");
     await pool.query("UPDATE shop_settings SET delivery_areas=$1, pickup_enabled=$2 WHERE id=1", [JSON.stringify(areas.map(area => ({ name: area.name, price: Math.round(area.price) }))), req.body?.pickupEnabled === true]);
     shopInfo = null;
+    notify({ kind: "settings", title: "Delivery prices changed", body: "Customers see them when they order.", view: "settings", managersOnly: true, actor: req.admin });
     res.json(show(await readSettings()));
   }));
   // What the checkout needs to know. Nothing else from the settings is public.

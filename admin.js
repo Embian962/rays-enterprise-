@@ -202,7 +202,9 @@ window.resumeAdminSession = function(token) {
 };
 
 if (adminLogoutButton) {
-    adminLogoutButton.addEventListener("click", function() {
+    adminLogoutButton.addEventListener("click", async function() {
+        // A signed-out device stops getting the shop's notifications.
+        try { await window.raysAdmin.removeDevice(); } catch (error) { /* sign out anyway */ }
         sessionStorage.removeItem("rays-admin-token");
         adminToken = "";
         setAdminRole("");
@@ -297,31 +299,6 @@ function showMoreButton(remaining, onClick) {
 // ==========================================
 
 let sharedOrders = [];
-let notificationBaselineReady = false;
-let knownOrderIds = new Set();
-const notificationButton = document.getElementById("enable-order-notifications");
-const notificationStatus = document.getElementById("notification-status");
-
-function notifyNewOrders(orders) {
-    if (!notificationBaselineReady) {
-        knownOrderIds = new Set(orders.map(function(order) { return String(order.id); }));
-        notificationBaselineReady = true;
-        return;
-    }
-    if (!("Notification" in window) || Notification.permission !== "granted") return;
-    orders.forEach(function(order) {
-        const id = String(order.id);
-        if (knownOrderIds.has(id)) return;
-        knownOrderIds.add(id);
-        const notification = new Notification("New order " + (order.orderNumber || ("No." + id.padStart(3, "0"))), {
-            body: (order.customerName || "A customer") + " placed an order for KSh " + Number(order.total || 0).toLocaleString() + ".",
-            icon: "rays-enterprise-logo-new.jpg",
-            tag: "order-" + id
-        });
-        notification.onclick = function() { window.focus(); notification.close(); };
-    });
-}
-
 function renderSharedOrders() {
     document.dispatchEvent(new CustomEvent("admin:orders"));
 }
@@ -332,7 +309,6 @@ async function loadSharedOrders() {
         const response = await adminRequest("/api/orders");
         if (!response) return;
         const latestOrders = await response.json();
-        notifyNewOrders(latestOrders);
         sharedOrders = latestOrders;
         renderSharedOrders();
         updateDashboard();
@@ -376,6 +352,7 @@ async function updateOrderStatusById(orderId, newStatus) {
         });
         renderSharedOrders();
         updateDashboard();
+        showAdminMessage("Order " + orderLabel(orderId) + (newStatus === "Cancelled" ? " is cancelled" + (restock ? " and its items are back in stock." : ".") : " is updated."));
     } catch (error) {
         showAdminMessage(error.message || "Could not update this order.", "error");
     }
@@ -420,6 +397,7 @@ async function markOrderPaid(order) {
             return Number(item.id) === Number(order.id) ? updatedOrder : item;
         });
         renderSharedOrders();
+        showAdminMessage("Order " + label + " is marked as paid.");
     } catch (error) {
         showAdminMessage(error.message || "Could not update this order.", "error");
     }
@@ -433,9 +411,11 @@ async function deleteOrderById(orderId) {
     try {
         const response = await adminRequest("/api/orders/" + orderId + (restock ? "?restock=1" : ""), { method: "DELETE" });
         if (!response) return;
+        const label = orderLabel(orderId);
         sharedOrders = sharedOrders.filter(function(order) { return Number(order.id) !== Number(orderId); });
         renderSharedOrders();
         updateDashboard();
+        showAdminMessage("Order " + label + " is deleted.");
     } catch (error) {
         showAdminMessage(error.message || "Could not delete this order.", "error");
     }
@@ -448,7 +428,7 @@ async function deleteReview(reviewId) {
     if (!await askAdmin({ title: "Delete this review?", body: "This can't be undone.", yes: "Delete", danger: true })) return;
     try {
         const response = await adminRequest("/api/reviews/" + reviewId, { method: "DELETE" });
-        if (response) await displayAdminReviews();
+        if (response) { await displayAdminReviews(); showAdminMessage("The review is deleted."); }
     } catch (error) {
         showAdminMessage(error.message || "Could not delete this feedback.", "error");
     }
@@ -458,6 +438,7 @@ function updateDashboard() {
     const waiting = sharedOrders.filter(function(order) { return (order.status || "Pending") === "Pending"; }).length;
     setAdminTabBadge("tab-orders-count", waiting);
     setAdminTabBadge("menu-orders-count", waiting);
+    ["tab-orders-count", "menu-orders-count"].forEach(function(id) { const badge = document.getElementById(id); if (badge) badge.title = waiting + (waiting === 1 ? " new order waiting" : " new orders waiting"); });
     document.dispatchEvent(new CustomEvent("admin:products"));
 }
 
@@ -492,7 +473,20 @@ loadAdminProducts();
     // Someone whose job was changed while this page was open.
     document.addEventListener("admin:role", function() { if (isCashier() && MANAGER_PAGES.includes(document.body.dataset.adminView)) show("dashboard"); });
     document.querySelectorAll(".admin-sidebar a").forEach(function(link) { link.addEventListener("click", function(event) { event.preventDefault(); show(link.dataset.view); }); });
-    const saved = localStorage.getItem("rays-admin-theme") || "light"; document.body.classList.toggle("admin-dark", saved === "dark"); const radio = document.querySelector(`input[name="adminTheme"][value="${saved}"]`); if (radio) radio.checked = true;
+    // Light or dark: the icon at the top and the choice in Settings do the same.
+    const themeButton = document.getElementById("admin-theme");
+    window.setAdminTheme = function(theme) {
+        const dark = theme === "dark";
+        document.body.classList.toggle("admin-dark", dark);
+        try { localStorage.setItem("rays-admin-theme", theme); } catch (error) { /* only for now */ }
+        const radio = document.querySelector('input[name="adminTheme"][value="' + theme + '"]'); if (radio) radio.checked = true;
+        themeButton.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' + (dark ? "M12 16.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400" : "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z") + '"/></svg>';
+        themeButton.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+        themeButton.title = dark ? "Light mode" : "Dark mode";
+    };
+    let saved = "light"; try { saved = localStorage.getItem("rays-admin-theme") === "dark" ? "dark" : "light"; } catch (error) { /* light */ }
+    window.setAdminTheme(saved);
+    themeButton.addEventListener("click", function() { window.setAdminTheme(document.body.classList.contains("admin-dark") ? "light" : "dark"); });
 
 })();
 

@@ -57,6 +57,10 @@
     const startGoogle = async function() {
         await loadClient();
         if (!client) { showShopToast("Sign-in is temporarily unavailable. Please try again later.", null, null, "warning"); return; }
+        // Never send a customer to an error page: first ask if sign-in is working.
+        let working = false;
+        try { working = (await fetch(window.RAYS_SUPABASE_URL + "/auth/v1/settings", { headers: { apikey: window.RAYS_SUPABASE_ANON_KEY } })).ok; } catch (error) { /* can't be reached */ }
+        if (!working) { showShopToast("Google sign-in isn't working right now. You can still order without signing in.", null, null, "warning"); return; }
         const redirectBase = /^(localhost|127\.)/.test(window.location.hostname) ? "https://rays-enterprise-sw87.vercel.app" : window.location.origin;
         const result = await client.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectBase + window.location.pathname } });
         if (result.error) showShopToast("Google sign-in is not available yet. Please try again later.", null, null, "warning");
@@ -136,7 +140,9 @@ function applyTheme(theme) {
     const darkMode = theme === "dark";
     document.body.classList.toggle("dark-mode", darkMode);
     if (themeToggle) {
-        themeToggle.textContent = darkMode ? "Light mode" : "Dark mode";
+        // A sun to go back to light, a moon to go to dark.
+        themeToggle.innerHTML = lineIcon(darkMode ? "M12 16.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400" : "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z");
+        themeToggle.title = darkMode ? "Light mode" : "Dark mode";
         themeToggle.setAttribute("aria-label", darkMode ? "Switch to light mode" : "Switch to dark mode");
     }
 }
@@ -394,7 +400,7 @@ function showMyList(event) {
 function updateMyListCount() {
     myList = Array.from(new Set((Array.isArray(myList) ? myList : []).filter(Boolean)));
     const count = document.getElementById("my-list-count");
-    if (count) count.textContent = String(myList.length);
+    if (count) { count.textContent = String(myList.length); count.hidden = !myList.length; }
     document.querySelectorAll(".tile-save").forEach(function(button) { button.setAttribute("aria-pressed", String(myList.includes(button.dataset.product))); });
 }
 
@@ -412,10 +418,12 @@ function addToMyList(productName) {
 }
 
 function removeFromMyList(productName) {
+    const place = myList.indexOf(productName);
     myList = myList.filter(function(item) { return item !== productName; });
     saveMyList();
     updateMyListCount();
     displayMyList();
+    if (place >= 0) showShopToast("Removed from My List", "Undo", function() { myList.splice(place, 0, productName); saveMyList(); updateMyListCount(); displayMyList(); });
 }
 function displayMyList() {
 
@@ -424,6 +432,7 @@ function displayMyList() {
 
     if (count) {
         count.textContent = myList.length;
+        count.hidden = !myList.length;
     }
 
     if (!items) {
@@ -777,7 +786,7 @@ function increaseQuantity(index) {
         cartProduct.quantity >= stock
     ) {
 
-        showShopToast("Only " + stock + " available in stock.", null, null, "warning");
+        showShopToast("That's all we have of this one right now.", null, null, "warning");
 
         return;
     }
@@ -947,7 +956,7 @@ function renderCategoryNav(products) {
             button.type = "button";
             button.className = "category-link";
             button.dataset.category = entry.group.slug;
-            [["category-link-icon", entry.group.icon], ["category-link-label", entry.group.label], ["category-link-count", entry.count]].forEach(function(part) {
+            [["category-link-icon", entry.group.icon], ["category-link-label", entry.group.label]].forEach(function(part) {
                 const span = document.createElement("span");
                 span.className = part[0];
                 if (part[0] === "category-link-icon") span.innerHTML = lineIcon(part[1]); else span.textContent = part[1];
@@ -1015,7 +1024,8 @@ function applyCatalogView() {
     const title = document.getElementById("catalog-title");
     const count = document.getElementById("catalog-count");
     if (title) title.textContent = query ? "Results for \u201c" + query + "\u201d" : (currentCategory === "all" ? "All products" : categoryLabel(currentCategory));
-    if (count) count.textContent = "(" + matching.length + ")";
+    // How many products the shop has is not shown, only how many a search found.
+    if (count) count.textContent = query ? "(" + matching.length + ")" : "";
 
     markActivePage();
 
@@ -1023,7 +1033,7 @@ function applyCatalogView() {
     if (loadMore) {
         const remaining = matching.length - visibleLimit;
         loadMore.hidden = remaining <= 0;
-        loadMore.textContent = "Load more (" + remaining + " more)";
+        loadMore.textContent = "Load more";
     }
 }
 
@@ -1270,7 +1280,7 @@ function createProductCard(product, options) {
             <span class="tile-fallback" aria-hidden="true">${lineIcon(categoryGroup(product.category).icon)}</span>
             ${photos.length ? `<img class="product-gallery-main is-missing" src="${escapeProductHtml(photoAt(product, photos[0], 400))}" data-original="${escapeProductHtml(photos[0])}" alt="${safeName}" width="400" height="400" loading="lazy" decoding="async" onerror="photoFailed(this)" onload="this.classList.remove('is-missing')">` : ""}
             ${isOnSale(product) && stock > 0 ? '<span class="sale-badge">-' + Math.round((1 - price / Number(product.price)) * 100) + '%</span>' : ""}
-            ${stock <= 0 ? '<span class="stock-badge is-out">Sold out</span>' : stock <= 3 ? '<span class="stock-badge">Only ' + stock + ' left</span>' : ""}
+            ${stock <= 0 ? '<span class="stock-badge is-out">Sold out</span>' : ""}
             ${photos.length > 1 ? `
                 <button type="button" class="gallery-nav gallery-prev" aria-label="Previous image">\u2039</button>
                 <button type="button" class="gallery-nav gallery-next" aria-label="Next image">\u203a</button>
@@ -1541,6 +1551,8 @@ function showMyOrders(event) {
     displayMyOrders();
 
     refreshCustomerOrderStatuses();
+
+    window.seenOrderUpdates?.();
 
 
     scrollToTop();

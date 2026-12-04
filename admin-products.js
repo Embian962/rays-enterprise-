@@ -43,6 +43,7 @@
         categorySelect.value = names.has(category) ? category : category = "";
     };
     const draw = function() { drawCategories(); drawProducts(); };
+    window.raysAdmin.openProduct = function(id) { const product = findProduct(id); if (!product) showAdminMessage("That product was deleted.", "error"); else if (isCashier()) showPhotos(product); else openEditor(product); };
     window.raysAdmin.filterProducts = function(filter) { category = ""; drawProducts.filter(filter); };
 
     // ---------- The editor ----------

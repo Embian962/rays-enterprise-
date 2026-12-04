@@ -33,6 +33,35 @@ function checkPassword(password, username) {
   if (COMMON_PASSWORDS.has(password.toLowerCase()) || /^(.)\1+$/.test(password) || password.toLowerCase() === username) throw fail(400, "That password is too easy to guess. Choose another one.");
 }
 
+// ---------- Continue with Google, straight from Google ----------
+// The client ID is public: it only tells Google which website is asking.
+const googleClientId = () => String(process.env.GOOGLE_CLIENT_ID ?? "1056930629178-741qaus4t9e60r96v7jq2msjdr0ovq0g.apps.googleusercontent.com").trim();
+let googleKeys = { at: 0, keys: [] };
+async function googleKey(id) {
+  const find = () => googleKeys.keys.find(key => key.kid === id);
+  const age = Date.now() - googleKeys.at;
+  // Google changes its keys now and then, so an unknown one is worth asking for again.
+  if (age > 3_600_000 || (!find() && age > 60_000)) {
+    const answer = await fetch(process.env.GOOGLE_KEYS_URL || "https://www.googleapis.com/oauth2/v3/certs", { signal: AbortSignal.timeout(15_000) });
+    if (!answer.ok) throw new Error(`Google's keys: ${answer.status}`);
+    googleKeys = { at: Date.now(), keys: (await answer.json()).keys || [] };
+  }
+  return find();
+}
+// Returns the email Google vouches for, or "" when the proof is not good.
+async function emailFromGoogle(credential) {
+  const parts = String(credential || "").split(".");
+  if (parts.length !== 3 || credential.length > 8000) return "";
+  let header, claims;
+  try { [header, claims] = parts.slice(0, 2).map(part => JSON.parse(Buffer.from(part, "base64url").toString("utf8"))); } catch { return ""; }
+  if (header?.alg !== "RS256" || typeof header.kid !== "string") return "";
+  const key = await googleKey(header.kid);
+  if (!key || !crypto.verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), crypto.createPublicKey({ key, format: "jwk" }), Buffer.from(parts[2], "base64url"))) return "";
+  const now = Date.now() / 1000;
+  const good = claims.aud === googleClientId() && ["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) && claims.exp > now - 30 && claims.iat < now + 300 && claims.email_verified === true;
+  return good ? cleanEmail(claims.email) : "";
+}
+
 export async function ensureAccountSchema(pool) {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS admin_users (
@@ -71,7 +100,7 @@ export async function ensureAccountSchema(pool) {
   }
 }
 
-export function setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, loginBlockedFor, recordLoginFailure, clearLoginFailures, siteAddress }) {
+export function setupAccounts({ notify, app, pool, asyncRoute, safeEqual, signToken, loginBlockedFor, recordLoginFailure, clearLoginFailures, siteAddress }) {
   // ---------- Sessions ----------
   const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
   const createToken = user => {
@@ -140,25 +169,15 @@ export function setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, log
     await signIn(res, user);
   }));
 
-  // Google proves who someone is (through Supabase); being on our list lets them in.
+  // Google proves who someone is; being on our list lets them in.
+  app.get("/api/admin/sign-in-options", (_req, res) => res.set("Cache-Control", "public, max-age=300").json({ googleClientId: googleClientId() }));
   app.post("/api/admin/google", asyncRoute(async (req, res) => {
     if (refuseIfBlocked(req, res)) return;
-    const supabaseUrl = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
-    if (!supabaseUrl || !process.env.SUPABASE_ANON_KEY || !process.env.ADMIN_SESSION_SECRET) return res.status(503).json({ error: "Google sign-in is not set up on the server yet." });
-    const accessToken = String(req.body?.accessToken || "");
-    if (!accessToken || accessToken.length > 8000) throw fail(400, "Google sign-in did not finish. Please try again.");
-    let person;
-    try {
-      const answer = await fetch(`${supabaseUrl}/auth/v1/user`, { headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000) });
-      if (answer.status === 402) throw fail(503, "Google sign-in is resting until the Supabase limit renews. Use your username and password.");
-      person = answer.ok ? await answer.json() : null;
-    } catch (error) {
-      if (error.status) throw error;
-      throw fail(503, "Google sign-in can't be reached right now. Use your username and password.");
-    }
-    const email = cleanEmail(person?.email);
-    const byGoogle = (person?.identities || []).some(identity => identity.provider === "google" && cleanEmail(identity.identity_data?.email) === email && identity.identity_data?.email_verified !== false);
-    if (!email || !byGoogle) { recordLoginFailure(req); throw fail(401, "Google sign-in did not finish. Please try again."); }
+    if (!googleClientId() || !process.env.ADMIN_SESSION_SECRET) throw fail(503, "Google sign-in is not set up yet. Use your username and password.");
+    let email;
+    try { email = await emailFromGoogle(req.body?.credential); }
+    catch (error) { console.error("Google sign-in:", error.message); throw fail(503, "Google can't be reached right now. Use your username and password."); }
+    if (!email) { recordLoginFailure(req); throw fail(401, "Google sign-in did not finish. Please try again."); }
     const user = (await pool.query("SELECT * FROM admin_users WHERE email=$1 AND active", [email])).rows[0];
     if (!user) { recordLoginFailure(req); throw fail(403, `${email} has not been invited to this shop. Ask the owner for an invitation.`); }
     clearLoginFailures(req);
@@ -228,6 +247,8 @@ export function setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, log
     if (!removed.rows[0]) throw fail(404, "That person was not found.");
     await pool.query("UPDATE admin_invites SET cancelled_at=NOW() WHERE email=$1 AND used_at IS NULL AND cancelled_at IS NULL", [removed.rows[0].email]);
     recent.delete(id);
+    await pool.query("DELETE FROM admin_devices WHERE person=$1", [String(id)]);
+    notify({ kind: "person", title: `${removed.rows[0].email} was removed`, body: "They can't open the admin any more.", view: "settings", managersOnly: true, actor: req.admin });
     res.status(204).end();
   }));
 
@@ -278,6 +299,7 @@ export function setupAccounts({ app, pool, asyncRoute, safeEqual, signToken, log
       client.release();
     }
     recent.delete(Number(user.id));
+    notify({ kind: "person", title: `${username} can now sign in`, body: `${user.email} · ${{ owner: "owner", staff: "helper", cashier: "cashier" }[user.role]}`, view: "settings", managersOnly: true, actor: user, loud: true });
     await signIn(res, user, 201);
   }));
 
