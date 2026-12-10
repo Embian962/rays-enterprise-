@@ -25,7 +25,7 @@
             chips.innerHTML = [["", "All", function() { return true; }]].concat(options.filters).map(function(entry) { return '<button type="button" data-filter="' + entry[0] + '" aria-pressed="' + (entry[0] === filter) + '">' + entry[1] + " <b>" + found.filter(entry[2]).length + "</b></button>"; }).join("");
             const chosen = options.filters.find(function(entry) { return entry[0] === filter; });
             const shown = chosen ? found.filter(chosen[2]) : found;
-            panel.querySelector("[data-list]").innerHTML = shown.length ? table(options.columns, shown.slice(0, limit).map(options.row), options.title) : '<p class="shop-empty">' + (options.items().length ? "Nothing matches." : options.empty) + "</p>";
+            panel.querySelector("[data-list]").innerHTML = shown.length ? table(options.columns, shown.slice(0, limit).map(options.row), options.title, options.tableClass) : '<p class="shop-empty">' + (options.items().length ? "Nothing matches." : options.empty) + "</p>";
             const more = panel.querySelector(".till-more");
             more.replaceChildren();
             if (shown.length > limit) more.appendChild(showMoreButton(shown.length - limit, function() { limit += 80; draw(); }));
