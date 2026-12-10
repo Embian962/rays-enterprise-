@@ -1,4 +1,4 @@
-// Products (a table, with one editor for adding and changing) and quotations.
+// Products (detail cards, with one editor for adding and changing) and quotations.
 (function setupProductPage() {
     const { escape, money, icon, ICONS, niceName, photoTile, findProduct, getJson, listPage, CATEGORIES, categoryName, categoryKey, isOnSale, sellingPrice, loadCosts, costOf, setCost, showPhotos } = window.raysAdmin;
     const panel = document.getElementById("products-panel");
@@ -6,9 +6,10 @@
     const stockOf = function(product) { return Number(product.stock) || 0; };
     let category = "";
 
-    // ---------- The table ----------
+    // ---------- Product cards ----------
     const drawProducts = listPage(panel, {
         title: "Products", search: "Search a product", empty: "Loading products…",
+        tableClass: "product-card-table",
         items: function() { return category ? products.filter(function(product) { return categoryKey(product.category) === category; }) : products; },
         text: function(product) { return product.name + " " + categoryName(product.category) + " " + (product.colors || []).join(" "); },
         filters: [
@@ -19,14 +20,16 @@
             ["low", "Running low", function(product) { return stockOf(product) > 0 && stockOf(product) <= window.raysAdmin.lowStock; }],
             ["out", "Finished", function(product) { return !stockOf(product); }]
         ],
-        columns: [["Product", "is-first-main"], ["Category", "is-extra"], ["In stock", "is-state"], ["Price", "is-number"]],
+        columns: [["Product", "product-main"], ["Category", "product-category"], ["In stock", "product-stock"], ["Price", "product-price"], ["Description", "product-description"], ["Colours", "product-colours"]],
         row: function(product) {
             const stock = stockOf(product);
             return { id: product.id, label: "Open " + niceName(product.name), cells: [
-                '<span class="with-photo">' + photoTile(product) + "<span><strong>" + escape(niceName(product.name)) + "</strong>" + (product.colors && product.colors.length ? "<small>" + escape(product.colors.map(niceName).join(", ")) + "</small>" : "") + "</span></span>",
-                escape(categoryName(product.category)),
-                '<span class="' + (stock ? stock <= window.raysAdmin.lowStock ? "stock-low" : "" : "stock-out") + '">' + (stock ? stock + "<i> left</i>" : "Finished") + "</span>",
-                sellingPrice(product) ? "<strong>" + money(sellingPrice(product)) + "</strong>" + (isOnSale(product) ? "<small><s>" + money(product.price) + "</s></small>" : "") : '<span class="stock-low">No price</span>'
+                '<span class="with-photo">' + photoTile(product) + "<span><strong>" + escape(niceName(product.name)) + "</strong></span></span>",
+                '<span class="product-field-label">Category</span><span>' + escape(categoryName(product.category)) + "</span>",
+                '<span class="product-field-label">In stock</span><span class="' + (stock ? stock <= window.raysAdmin.lowStock ? "stock-low" : "" : "stock-out") + '">' + (stock ? stock + " available" : "Finished") + "</span>",
+                '<span class="product-field-label">Price</span><span>' + (sellingPrice(product) ? "<strong>" + money(sellingPrice(product)) + "</strong>" + (isOnSale(product) ? "<small><s>Was " + money(product.price) + "</s></small>" : "") : '<span class="stock-low">No price</span>') + "</span>",
+                '<span class="product-field-label">Description</span><span class="product-description-text">' + escape(product.description || "No description added") + "</span>",
+                '<span class="product-field-label">Colours</span><span>' + escape(product.colors && product.colors.length ? product.colors.map(niceName).join(", ") : "No colour options") + "</span>"
             ] };
         },
         open: function(id) { const product = findProduct(id); if (product) { if (isCashier()) showPhotos(product); else openEditor(product); } }

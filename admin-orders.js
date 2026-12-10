@@ -27,8 +27,8 @@
     pageTabs.addEventListener("click", function(event) { const tab = event.target.closest("[data-page]"); if (tab) window.showAdminView(tab.dataset.page); });
 
     // ---------- A table that becomes a simple list on a phone ----------
-    const table = function(columns, rows, label) {
-        return '<table class="plain-table"><caption class="visually-hidden">' + escape(label) + "</caption><thead><tr>" + columns.map(function(column) { return "<th" + (column[1] ? ' class="' + column[1] + '"' : "") + ">" + escape(column[0]) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+    const table = function(columns, rows, label, className) {
+        return '<table class="plain-table' + (className ? " " + escape(className) : "") + '"><caption class="visually-hidden">' + escape(label) + "</caption><thead><tr>" + columns.map(function(column) { return "<th" + (column[1] ? ' class="' + column[1] + '"' : "") + ">" + escape(column[0]) + "</th>"; }).join("") + "</tr></thead><tbody>" +
             rows.map(function(row) { return '<tr data-open="' + escape(row.id) + '">' + row.cells.map(function(cell, index) { return "<td" + (columns[index][1] ? ' class="' + columns[index][1] + '"' : "") + ">" + (index ? cell : '<button type="button" class="row-open" aria-label="' + escape(row.label) + '">' + cell + "</button>") + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table>";
     };
     const onRow = function(element, open) {
