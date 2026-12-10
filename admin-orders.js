@@ -34,7 +34,7 @@
     const onRow = function(element, open) {
         element.addEventListener("click", function(event) {
             const row = event.target.closest("[data-open]");
-            if (row && !window.getSelection().toString()) open(row.dataset.open);
+            if (row && !event.target.closest("[data-stop-open]") && !window.getSelection().toString()) open(row.dataset.open);
         });
     };
     const drawer = function(className) {
