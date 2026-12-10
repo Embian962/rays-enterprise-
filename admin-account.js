@@ -35,8 +35,9 @@
     const setupGoogle = async function() {
         if (sessionStorage.getItem("rays-admin-token")) return;
         const answer = await fetch(apiUrl + "/api/admin/sign-in-options");
-        const clientId = answer.ok ? (await answer.json()).googleClientId : "";
-        if (!clientId) return;
+        if (!answer.ok) throw new Error("Google sign-in settings could not be loaded.");
+        const clientId = (await answer.json()).googleClientId;
+        if (!clientId) throw new Error("Google sign-in is not configured on the server.");
         await new Promise(function(resolve, reject) {
             const library = document.createElement("script");
             library.src = "https://accounts.google.com/gsi/client";
@@ -55,7 +56,10 @@
         const place = googleBox.querySelector("[data-google]");
         window.google.accounts.id.renderButton(place, { type: "standard", theme: "outline", size: "large", text: "continue_with", shape: "pill", locale: "en", width: Math.min(400, Math.max(200, Math.floor(place.clientWidth))) });
     };
-    setupGoogle().catch(function() { /* the username and password still work */ });
+    setupGoogle().catch(function() {
+        googleBox.hidden = true;
+        status.textContent = "Google sign-in couldn't load. You can still sign in with your username and password.";
+    });
 
     const parts = new URLSearchParams(window.location.hash.slice(1));
     const clearAddress = function() { history.replaceState(null, "", window.location.pathname); };

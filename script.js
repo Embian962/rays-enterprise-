@@ -55,15 +55,19 @@
     const openPage = function() { loadClient(); page.hidden = false; document.body.classList.add("account-page-open"); update(session); window.scrollTo(0, 0); };
     const closePage = function() { page.hidden = true; document.body.classList.remove("account-page-open"); };
     const startGoogle = async function() {
-        await loadClient();
-        if (!client) { showShopToast("Sign-in is temporarily unavailable. Please try again later.", null, null, "warning"); return; }
-        // Never send a customer to an error page: first ask if sign-in is working.
-        let working = false;
-        try { working = (await fetch(window.RAYS_SUPABASE_URL + "/auth/v1/settings", { headers: { apikey: window.RAYS_SUPABASE_ANON_KEY } })).ok; } catch (error) { /* can't be reached */ }
-        if (!working) { showShopToast("Google sign-in isn't working right now. You can still order without signing in.", null, null, "warning"); return; }
-        const redirectBase = /^(localhost|127\.)/.test(window.location.hostname) ? "https://rays-enterprise-sw87.vercel.app" : window.location.origin;
-        const result = await client.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectBase + window.location.pathname } });
-        if (result.error) showShopToast("Google sign-in is not available yet. Please try again later.", null, null, "warning");
+        try {
+            await loadClient();
+            if (!client) throw new Error("client_unavailable");
+            // Use the same resolved settings as createClient, including the fallback.
+            // Otherwise a missing api-config value makes this pre-check call "undefined".
+            const settings = await fetch(supabaseUrl + "/auth/v1/settings", { headers: { apikey: supabaseAnonKey }, signal: AbortSignal.timeout(10000) });
+            if (!settings.ok) throw new Error("provider_unavailable");
+            const redirectBase = /^(localhost|127\.)/.test(window.location.hostname) ? "https://rays-enterprise-sw87.vercel.app" : window.location.origin;
+            const result = await client.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectBase + window.location.pathname } });
+            if (result.error) throw result.error;
+        } catch (error) {
+            showShopToast("Google sign-in couldn't start. You can still place an order without signing in. Please try again later.", null, null, "warning");
+        }
     };
     accountButton.addEventListener("click", openPage);
     back.addEventListener("click", closePage);
